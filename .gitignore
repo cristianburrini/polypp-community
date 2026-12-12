@@ -1,0 +1,20 @@
+# Build artifacts and local SDK unpacks
+build/
+build_*/
+sdk/
+polypp-sdk-*/
+*.exe
+*.dll
+*.so
+*.dylib
+*.o
+*.obj
+
+# Python & Jupyter caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+*.whl

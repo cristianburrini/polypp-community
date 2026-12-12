@@ -1,0 +1,207 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 polypp contributors
+"""Automated verification tests for the polypp benchmark suite, JSON outputs, notebooks, and whitepaper."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from pathlib import Path
+
+import nbformat
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+BENCH_DIR = REPO_ROOT / "benchmarks"
+RESULTS_DIR = BENCH_DIR / "results"
+FIGURES_DIR = RESULTS_DIR / "figures"
+NOTEBOOKS_DIR = BENCH_DIR / "notebooks"
+WHITEPAPER_PATH = BENCH_DIR / "WHITEPAPER.md"
+
+EXPECTED_DEGREES = [2, 3, 4, 6, 8, 10, 16, 32, 64]
+EXPECTED_FIGURES = [
+    "fig01_cpp_throughput_vs_degree.png",
+    "fig02_python_vs_numpy.png",
+    "fig03_domain_workloads.png",
+    "fig04_isa_and_omp_scaling.png",
+    "fig05_warm_start_and_high_degree.png",
+    "fig06_accuracy_stress_heatmap.png",
+    "fig07_mixed_batch_pareto.png",
+    "fig08_certified_disks_visual.png",
+    "fig09_pareto_frontier.png",
+]
+EXPECTED_NOTEBOOKS = [
+    "01_throughput_and_scaling.ipynb",
+    "02_accuracy_and_certification.ipynb",
+    "03_executive_summary_and_nag_comparison.ipynb",
+]
+
+
+def _load_json(path: Path) -> dict:
+    assert path.is_file(), f"Missing benchmark results file: {path}"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert isinstance(data, dict)
+    return data
+
+
+def test_cpp_results_schema_and_invariants() -> None:
+    data = _load_json(RESULTS_DIR / "cpp_results.json")
+    meta = data["metadata"]
+    assert meta["polypp_version"]
+    assert meta["compiler"]
+    assert meta["max_threads"] >= 1
+    assert meta["competitors"]["eigen"] is not None
+    assert meta["competitors"]["gsl"] is not None
+    assert meta["competitors"]["mpsolve"] is not None
+
+    # 1. Throughput vs degree
+    thr = data["throughput_vs_degree"]
+    assert [r["degree"] for r in thr] == EXPECTED_DEGREES
+    for r in thr:
+        for key in ("polypp_fp64_1t", "polypp_fp64_omp", "polypp_fp32_omp", "polypp_certified_omp", "eigen_omp", "gsl_omp", "mpsolve_approx_1t"):
+            assert key in r, f"Missing {key} for deg={r['degree']}"
+            ns = r[key]["median_ns"]
+            assert math.isfinite(ns) and ns > 0.0
+        # Backward error sanity on well-conditioned random polynomials
+        assert r["polypp_fp64_omp"]["max_berr"] < 1e-11
+        # polypp OMP must substantially beat Eigen OMP and MPSolve across all tested degrees
+        assert r["polypp_fp64_omp"]["median_ns"] < r["eigen_omp"]["median_ns"]
+        assert r["polypp_fp64_omp"]["median_ns"] < r["mpsolve_approx_1t"]["median_ns"]
+
+    # 2. Domain workloads (all 5 expected)
+    doms = data["domain_workloads"]
+    assert len(doms) == 5
+    for d in doms:
+        assert d["polypp_primary_omp"]["median_ns"] < d["eigen_omp"]["median_ns"]
+
+    # 3. Runtime ISA dispatch & OpenMP scaling
+    isa_cmp = data["isa_and_thread_scaling"]["isa_comparison"]
+    assert len(isa_cmp) == 4
+    for r in isa_cmp:
+        assert "scalar" in r["isas"]
+        if "avx2_fma" in r["isas"]:
+            assert r["isas"]["avx2_fma"]["1t"]["median_ns"] < r["isas"]["scalar"]["1t"]["median_ns"]
+
+    # 4. Warm-start continuation
+    warm = data["warm_start_continuation"]
+    assert len(warm) == 4
+    for r in warm:
+        # Small perturbation (delta=1e-6) must achieve near-100% hit rate
+        d_small = r["deltas"][0]
+        assert d_small["hit_rate_pct"] >= 95.0
+
+    # 5. High-degree scalar O(D^2) vs O(D^3)
+    hd = data["high_degree_scalar"]
+    assert len(hd) >= 4
+    assert hd[-1]["polypp_rpoly"]["median_ns"] < hd[-1]["eigen"]["median_ns"]
+
+    # 6. Accuracy stress suite
+    acc = {r["id"]: r for r in data["accuracy_stress_suite"]}
+    assert len(acc) == 10
+    for cid in ("near_biquadratic_q4", "toms_remark2022_c25", "wide_scale_d4", "wilkinson_10", "wilkinson_15", "mignotte_10", "shifted_triple_cluster"):
+        c = acc[cid]["polypp_certified_dd106"]
+        assert c["all_certified"] is True, f"{cid} should be certified"
+        assert c["max_ferr"] < 1e-11, f"{cid} certified forward error too large: {c['max_ferr']}"
+    # Exact multiplicity-4 root must detect cluster multiplicity 4
+    assert acc["exact_mult4_root"]["polypp_certified_dd106"]["max_cluster_mult"] == 4
+
+    # 7. Mixed-batch selective escalation
+    mb = data["mixed_batch_escalation"]
+    assert mb["polypp_certified_omp"]["escalated_lanes"] >= mb["n_hard_injected"]
+    assert mb["polypp_certified_omp"]["certified_roots_pct"] >= 99.9
+    assert mb["polypp_certified_omp"]["hard_lane_max_ferr"] < 1e-12
+    assert mb["polypp_certified_omp"]["timing"]["median_ns"] < mb["mpsolve_isolate_1t"]["timing"]["median_ns"]
+
+
+def test_python_results_schema_and_oracle_soundness() -> None:
+    data = _load_json(RESULTS_DIR / "python_results.json")
+    assert data["metadata"]["has_mpmath"] is True
+
+    thr = data["throughput_vs_degree"]
+    assert [r["degree"] for r in thr] == EXPECTED_DEGREES
+    for r in thr:
+        assert r["polypp_soa_fp64_omp"]["median_ns"] < r["np_eigvals_batched"]["median_ns"]
+        assert r["polypp_soa_fp64_omp"]["median_ns"] < r["np_roots"]["median_ns"]
+        assert r["polypp_warm_hit_pct"] >= 95.0
+
+    # 80-digit mpmath oracle: ZERO false certifications across all 10 stress cases!
+    oracle = data["accuracy_oracle_suite"]
+    assert len(oracle) == 10
+    for r in oracle:
+        assert r["polypp_certified"]["disks_sound"] is True, f"Unsound certified disk on {r['id']}"
+
+    mb = data["mixed_batch_escalation"]
+    assert mb["polypp_certified_omp"]["hard_lane_max_ferr"] < 1e-12
+    assert mb["polypp_certified_omp"]["certified_roots_pct"] >= 99.9
+
+
+@pytest.mark.parametrize("nb_name", EXPECTED_NOTEBOOKS)
+def test_executed_notebooks_clean_and_populated(nb_name: str) -> None:
+    nb_path = NOTEBOOKS_DIR / nb_name
+    assert nb_path.is_file(), f"Missing notebook: {nb_path}"
+    nb = nbformat.read(nb_path, as_version=4)
+    code_cells = [c for c in nb.cells if c.cell_type == "code"]
+    assert len(code_cells) >= 2
+    for idx, cell in enumerate(code_cells):
+        assert cell.execution_count is not None, f"{nb_name} code cell {idx} was not executed"
+        assert len(cell.outputs) > 0, f"{nb_name} code cell {idx} has no outputs"
+        for out in cell.outputs:
+            assert out.output_type != "error", f"{nb_name} cell {idx} has error: {out.get('ename')}: {out.get('evalue')}"
+
+
+@pytest.mark.parametrize("fig_name", EXPECTED_FIGURES)
+def test_generated_figures_valid_png(fig_name: str) -> None:
+    fig_path = FIGURES_DIR / fig_name
+    assert fig_path.is_file(), f"Missing figure: {fig_path}"
+    raw = fig_path.read_bytes()
+    assert len(raw) > 10_000, f"Figure too small ({len(raw)} bytes): {fig_name}"
+    assert raw[:8] == b"\x89PNG\r\n\x1a\n", f"Not a valid PNG: {fig_name}"
+
+
+def test_benchmarks_use_public_sdk_only() -> None:
+    """Ensure benchmarks/ has zero private source-tree references and consumes strictly released binaries."""
+    forbidden = (
+        "poly_batch.hpp",
+        "poly_batch_omp.hpp",
+        "poly_batch_warm.hpp",
+        "poly_batch_certified.hpp",
+        "poly_adaptive.hpp",
+        "rpoly.hpp",
+        "cpoly.hpp",
+        "rpolyvp.hpp",
+        "cpolyvp.hpp",
+        "quartic.hpp",
+        "polypp_core",
+        "add_subdirectory",
+        "bindings/python",
+        "build_lib.py",
+        "api/include",
+    )
+    check_files = (
+        list((BENCH_DIR / "cpp").rglob("*"))
+        + list((BENCH_DIR / "python").rglob("*.py"))
+        + [BENCH_DIR / "CMakeLists.txt", BENCH_DIR / "run_benchmarks.py", BENCH_DIR / "notebooks" / "build_notebooks.py"]
+    )
+    for path in check_files:
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for token in forbidden:
+            assert token not in text, f"Private source reference {token!r} found in {path}"
+
+
+def test_whitepaper_exists_and_links_resolve() -> None:
+    assert WHITEPAPER_PATH.is_file(), f"Missing whitepaper: {WHITEPAPER_PATH}"
+    text = WHITEPAPER_PATH.read_text(encoding="utf-8")
+    assert len(text) > 5000
+    assert "MPSolve" in text and "Eigen" in text and "NumPy" in text and "NAG" in text
+
+    # Every relative markdown image/file link in WHITEPAPER.md must resolve inside benchmarks/ (self-contained for polypp-community)
+    for match in re.finditer(r"!?\[[^\]]*\]\(([^)#]+)", text):
+        target = match.group(1).strip()
+        if target.startswith(("http://", "https://", "mailto:")):
+            continue
+        assert not target.startswith(".."), f"Link escapes benchmarks/ directory: {target}"
+        resolved = (WHITEPAPER_PATH.parent / target).resolve()
+        assert resolved.exists(), f"Broken link in WHITEPAPER.md: {target} -> {resolved}"

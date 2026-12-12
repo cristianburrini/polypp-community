@@ -1,0 +1,1267 @@
+{
+  "metadata": {
+    "system": "Linux",
+    "machine": "x86_64",
+    "python_version": "3.14.4",
+    "numpy_version": "2.3.5",
+    "polypp_version": "2.0.0",
+    "polypp_capabilities": {
+      "avx2": true,
+      "fma": true,
+      "avx512": false,
+      "neon": false,
+      "sve": false,
+      "openmp": true,
+      "max_threads": 8,
+      "max_batch_degree": 64,
+      "active_isa": "avx2_fma",
+      "compiled_isas": [
+        "scalar",
+        "avx2",
+        "avx2_fma"
+      ],
+      "detected_isas": [
+        "scalar",
+        "avx2",
+        "avx2_fma"
+      ]
+    },
+    "has_mpmath": true,
+    "has_scipy": true,
+    "has_nag": false,
+    "quick_mode": false,
+    "repeats": 7
+  },
+  "throughput_vs_degree": [
+    {
+      "degree": 2,
+      "n_batch": 32768,
+      "np_roots": {
+        "median_ns": 27141.737324806552,
+        "p10_ns": 26226.608261155587,
+        "p90_ns": 27218.665873321395,
+        "min_ns": 25997.825995242845,
+        "n_polys": 1500,
+        "repeats": 3
+      },
+      "np_polyroots": {
+        "median_ns": 21622.119995299727,
+        "p10_ns": 21390.677332722895,
+        "p90_ns": 22031.929588411003,
+        "min_ns": 21332.816667078685,
+        "n_polys": 1500,
+        "repeats": 3
+      },
+      "np_eigvals_batched": {
+        "median_ns": 469.83618151585915,
+        "p10_ns": 461.4829164140133,
+        "p90_ns": 476.1948915188441,
+        "min_ns": 459.20724556225423,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_solve_poly_1t": {
+        "median_ns": 43.91825880745159,
+        "p10_ns": 43.81667153552371,
+        "p90_ns": 46.61778261194627,
+        "min_ns": 43.68466166582152,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_solve_poly_omp": {
+        "median_ns": 45.011260940697184,
+        "p10_ns": 44.073538063571505,
+        "p90_ns": 45.723849240175696,
+        "min_ns": 44.05514530958499,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_1t": {
+        "median_ns": 2.006594335135503,
+        "p10_ns": 1.9659131359854125,
+        "p90_ns": 2.426114390866966,
+        "min_ns": 1.965470601087797,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_omp": {
+        "median_ns": 0.8420550231590584,
+        "p10_ns": 0.8088398875990427,
+        "p90_ns": 0.8843680935107663,
+        "min_ns": 0.7804945615127329,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp32_omp": {
+        "median_ns": 0.418031206872449,
+        "p10_ns": 0.40722370198142954,
+        "p90_ns": 0.6078556963329262,
+        "min_ns": 0.4069118514360426,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_real_only_omp": {
+        "median_ns": 0.6337919217225263,
+        "p10_ns": 0.6292638826677077,
+        "p90_ns": 0.6860755907833749,
+        "min_ns": 0.6279649716889324,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_cmplx_omp": {
+        "median_ns": 2.5572751323939733,
+        "p10_ns": 2.5351440354389374,
+        "p90_ns": 2.6502459190188197,
+        "min_ns": 2.5311699033044497,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_warm_omp": {
+        "median_ns": 13.409326271585087,
+        "p10_ns": 13.188486391868537,
+        "p90_ns": 13.65895752059032,
+        "min_ns": 13.134722998131565,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_warm_hit_pct": 100.0,
+      "polypp_certified_omp": {
+        "median_ns": 142.72851611707438,
+        "p10_ns": 142.07792951026477,
+        "p90_ns": 145.6611816053055,
+        "min_ns": 141.58077998871477,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_certified_escalated": 0
+    },
+    {
+      "degree": 3,
+      "n_batch": 32768,
+      "np_roots": {
+        "median_ns": 28014.551343706746,
+        "p10_ns": 27199.101735216875,
+        "p90_ns": 28073.74333497137,
+        "min_ns": 26995.239333094407,
+        "n_polys": 1500,
+        "repeats": 3
+      },
+      "np_polyroots": {
+        "median_ns": 22482.337333106745,
+        "p10_ns": 22460.088254107784,
+        "p90_ns": 24948.614133366693,
+        "min_ns": 22454.525984358042,
+        "n_polys": 1500,
+        "repeats": 3
+      },
+      "np_eigvals_batched": {
+        "median_ns": 1268.1871330855188,
+        "p10_ns": 1260.467224106776,
+        "p90_ns": 1278.7786682011415,
+        "min_ns": 1257.353332562161,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_solve_poly_1t": {
+        "median_ns": 38.54043573170429,
+        "p10_ns": 38.40583788772278,
+        "p90_ns": 39.30412884045609,
+        "min_ns": 38.33991968349437,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_solve_poly_omp": {
+        "median_ns": 20.225148370892992,
+        "p10_ns": 15.242075690480306,
+        "p90_ns": 20.625292999435867,
+        "min_ns": 14.861643471419939,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_1t": {
+        "median_ns": 30.632507197481118,
+        "p10_ns": 30.229562320016612,
+        "p90_ns": 32.182199038999215,
+        "min_ns": 30.063659561818667,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_omp": {
+        "median_ns": 5.519659396213683,
+        "p10_ns": 5.105273466199378,
+        "p90_ns": 6.557438343435251,
+        "min_ns": 5.08154300860042,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp32_omp": {
+        "median_ns": 2.698196407043459,
+        "p10_ns": 2.6405599040657535,
+        "p90_ns": 3.033909871478594,
+        "min_ns": 2.587148051347299,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_real_only_omp": {
+        "median_ns": 5.347064671376791,
+        "p10_ns": 5.004236273228239,
+        "p90_ns": 7.183195125894425,
+        "min_ns": 4.946105952158702,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_cmplx_omp": {
+        "median_ns": 17.118492179335476,
+        "p10_ns": 16.61653907802929,
+        "p90_ns": 17.940533503235656,
+        "min_ns": 16.416725312495828,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_warm_omp": {
+        "median_ns": 22.43971763959962,
+        "p10_ns": 22.28507482252932,
+        "p90_ns": 22.866105039061797,
+        "min_ns": 22.20066323369944,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_warm_hit_pct": 100.0,
+      "polypp_certified_omp": {
+        "median_ns": 145.96038777625608,
+        "p10_ns": 142.57234486336756,
+        "p90_ns": 159.94920676831725,
+        "min_ns": 138.9528812012486,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_certified_escalated": 0
+    },
+    {
+      "degree": 4,
+      "n_batch": 32768,
+      "np_roots": {
+        "median_ns": 28836.651317154367,
+        "p10_ns": 28466.471067319315,
+        "p90_ns": 29349.757994835574,
+        "min_ns": 28373.92600486055,
+        "n_polys": 1500,
+        "repeats": 3
+      },
+      "np_polyroots": {
+        "median_ns": 23828.55200751995,
+        "p10_ns": 23652.658669743687,
+        "p90_ns": 23868.01546672359,
+        "min_ns": 23608.685335299622,
+        "n_polys": 1500,
+        "repeats": 3
+      },
+      "np_eigvals_batched": {
+        "median_ns": 2086.3598635401104,
+        "p10_ns": 2081.486376681596,
+        "p90_ns": 2126.961987158893,
+        "min_ns": 2079.6455073579523,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_solve_poly_1t": {
+        "median_ns": 60.5890502214379,
+        "p10_ns": 60.047851135891506,
+        "p90_ns": 61.690021269100725,
+        "min_ns": 59.78216499613609,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_solve_poly_omp": {
+        "median_ns": 25.72607430787836,
+        "p10_ns": 25.447448711209592,
+        "p90_ns": 26.162660837769636,
+        "min_ns": 25.439819436220052,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_1t": {
+        "median_ns": 47.668136993195276,
+        "p10_ns": 47.29165032912874,
+        "p90_ns": 48.39700320502516,
+        "min_ns": 47.18717949714346,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_omp": {
+        "median_ns": 7.7847023272070714,
+        "p10_ns": 7.690065029208881,
+        "p90_ns": 9.309794624101642,
+        "min_ns": 7.68361285707897,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp32_omp": {
+        "median_ns": 4.733556213665224,
+        "p10_ns": 4.471079536235341,
+        "p90_ns": 4.969494623215572,
+        "min_ns": 4.383219417055291,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_real_only_omp": {
+        "median_ns": 7.399780245344169,
+        "p10_ns": 7.2067498043300775,
+        "p90_ns": 10.183370650433213,
+        "min_ns": 7.117658758678165,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_cmplx_omp": {
+        "median_ns": 19.797637751395314,
+        "p10_ns": 19.738810896896553,
+        "p90_ns": 20.647694354281043,
+        "min_ns": 19.72668473015915,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_warm_omp": {
+        "median_ns": 33.48867805286204,
+        "p10_ns": 32.34663390472292,
+        "p90_ns": 37.84333806322593,
+        "min_ns": 32.30168132972722,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_warm_hit_pct": 99.9969482421875,
+      "polypp_certified_omp": {
+        "median_ns": 211.17807058601556,
+        "p10_ns": 207.87028809365893,
+        "p90_ns": 214.70180051608168,
+        "min_ns": 204.7836611396292,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_certified_escalated": 0
+    },
+    {
+      "degree": 6,
+      "n_batch": 32768,
+      "np_roots": {
+        "median_ns": 32032.53001750757,
+        "p10_ns": 31835.28680820018,
+        "p90_ns": 32792.13960437725,
+        "min_ns": 31785.976005873334,
+        "n_polys": 1500,
+        "repeats": 3
+      },
+      "np_polyroots": {
+        "median_ns": 25959.7606685323,
+        "p10_ns": 25696.60066704576,
+        "p90_ns": 26116.853459582973,
+        "min_ns": 25630.810666674126,
+        "n_polys": 1500,
+        "repeats": 3
+      },
+      "np_eigvals_batched": {
+        "median_ns": 4332.755920266607,
+        "p10_ns": 4307.611132681189,
+        "p90_ns": 4383.382232298061,
+        "min_ns": 4300.480529906281,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_solve_poly_1t": {
+        "median_ns": 396.9357909028304,
+        "p10_ns": 394.53919686849304,
+        "p90_ns": 406.91665592618165,
+        "min_ns": 393.3746643980385,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_solve_poly_omp": {
+        "median_ns": 92.27139319278876,
+        "p10_ns": 90.21201812231538,
+        "p90_ns": 94.45339994584856,
+        "min_ns": 89.99862721736918,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_1t": {
+        "median_ns": 382.5112608879522,
+        "p10_ns": 376.43585226732057,
+        "p90_ns": 395.506085659747,
+        "min_ns": 375.86657697374903,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_omp": {
+        "median_ns": 68.72021440784692,
+        "p10_ns": 67.96920146712182,
+        "p90_ns": 69.38491861063767,
+        "min_ns": 67.56457526790882,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp32_omp": {
+        "median_ns": 43.960693307809606,
+        "p10_ns": 43.607589628180676,
+        "p90_ns": 45.37021185413437,
+        "min_ns": 43.55677774015021,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_real_only_omp": {
+        "median_ns": 73.01950066818108,
+        "p10_ns": 72.40042112499623,
+        "p90_ns": 75.17025757408646,
+        "min_ns": 72.25997933346662,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_cmplx_omp": {
+        "median_ns": 76.61120626778484,
+        "p10_ns": 76.2560851796934,
+        "p90_ns": 80.02015974284404,
+        "min_ns": 75.97247364543591,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_warm_omp": {
+        "median_ns": 57.00289928967095,
+        "p10_ns": 55.947803012657005,
+        "p90_ns": 58.10655512306084,
+        "min_ns": 54.63702379415736,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_warm_hit_pct": 99.993896484375,
+      "polypp_certified_omp": {
+        "median_ns": 450.59545961123604,
+        "p10_ns": 445.4241885554211,
+        "p90_ns": 460.0221371831026,
+        "min_ns": 443.9098510999884,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_certified_escalated": 0
+    },
+    {
+      "degree": 8,
+      "n_batch": 32768,
+      "np_roots": {
+        "median_ns": 36000.89065730572,
+        "p10_ns": 35294.06081264217,
+        "p90_ns": 36196.67893896501,
+        "min_ns": 35117.35335147629,
+        "n_polys": 1500,
+        "repeats": 3
+      },
+      "np_polyroots": {
+        "median_ns": 28959.033991365384,
+        "p10_ns": 28644.19986726716,
+        "p90_ns": 29061.103872178744,
+        "min_ns": 28565.491336242605,
+        "n_polys": 1500,
+        "repeats": 3
+      },
+      "np_eigvals_batched": {
+        "median_ns": 7478.255248827281,
+        "p10_ns": 7447.5953553587715,
+        "p90_ns": 7523.030224909632,
+        "min_ns": 7443.329254286368,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_solve_poly_1t": {
+        "median_ns": 648.6813965977944,
+        "p10_ns": 642.5734252246684,
+        "p90_ns": 651.5891845637611,
+        "min_ns": 641.7218019194593,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_solve_poly_omp": {
+        "median_ns": 145.00302114583974,
+        "p10_ns": 140.10096425209895,
+        "p90_ns": 155.74400595852467,
+        "min_ns": 138.02731313461436,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_1t": {
+        "median_ns": 614.1361694744774,
+        "p10_ns": 612.8665649640652,
+        "p90_ns": 624.4958187906491,
+        "min_ns": 612.0661923958437,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_omp": {
+        "median_ns": 112.31518559640108,
+        "p10_ns": 111.12729492168683,
+        "p90_ns": 115.24669183415881,
+        "min_ns": 110.91009533004126,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp32_omp": {
+        "median_ns": 67.01974530898269,
+        "p10_ns": 66.46539318921896,
+        "p90_ns": 67.53485113364377,
+        "min_ns": 66.40148964009995,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_real_only_omp": {
+        "median_ns": 115.67575075588366,
+        "p10_ns": 114.24023451667153,
+        "p90_ns": 121.21730357250726,
+        "min_ns": 114.22833257057619,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_cmplx_omp": {
+        "median_ns": 120.26037587986593,
+        "p10_ns": 117.80823978568833,
+        "p90_ns": 123.28768885794261,
+        "min_ns": 117.32083127213855,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_warm_omp": {
+        "median_ns": 90.86071806052587,
+        "p10_ns": 88.93632177375821,
+        "p90_ns": 97.19002669328347,
+        "min_ns": 88.62542699716869,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_warm_hit_pct": 100.0,
+      "polypp_certified_omp": {
+        "median_ns": 737.4942017079889,
+        "p10_ns": 729.1005246656823,
+        "p90_ns": 744.1247985795485,
+        "min_ns": 725.0709224138063,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_certified_escalated": 0
+    },
+    {
+      "degree": 10,
+      "n_batch": 32768,
+      "np_roots": {
+        "median_ns": 39554.55533772086,
+        "p10_ns": 39100.63320072368,
+        "p90_ns": 39938.93720131988,
+        "min_ns": 38987.15266647438,
+        "n_polys": 1500,
+        "repeats": 3
+      },
+      "np_polyroots": {
+        "median_ns": 33682.71532235667,
+        "p10_ns": 33631.70360292618,
+        "p90_ns": 34159.49345023061,
+        "min_ns": 33618.95067306856,
+        "n_polys": 1500,
+        "repeats": 3
+      },
+      "np_eigvals_batched": {
+        "median_ns": 11291.409515834515,
+        "p10_ns": 11265.474944721633,
+        "p90_ns": 11386.299151361356,
+        "min_ns": 11255.263061116239,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_solve_poly_1t": {
+        "median_ns": 911.8108517114365,
+        "p10_ns": 908.8912534593874,
+        "p90_ns": 913.3310728159927,
+        "min_ns": 907.6957399045682,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_solve_poly_omp": {
+        "median_ns": 210.99096692012154,
+        "p10_ns": 203.40173350064106,
+        "p90_ns": 220.01572279606307,
+        "min_ns": 201.4185183085715,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_1t": {
+        "median_ns": 869.9287725733029,
+        "p10_ns": 867.9961609914244,
+        "p90_ns": 916.0165713950619,
+        "min_ns": 867.9933776178927,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_omp": {
+        "median_ns": 160.35040228956632,
+        "p10_ns": 158.17341356694214,
+        "p90_ns": 169.9661986265255,
+        "min_ns": 156.94497701446153,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_soa_fp32_omp": {
+        "median_ns": 94.63589467628708,
+        "p10_ns": 93.0283265532239,
+        "p90_ns": 99.17453596131054,
+        "min_ns": 90.78085394520485,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_real_only_omp": {
+        "median_ns": 166.28765919790567,
+        "p10_ns": 163.78568119534975,
+        "p90_ns": 170.3849239476085,
+        "min_ns": 163.45770248449298,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_cmplx_omp": {
+        "median_ns": 174.0342714384724,
+        "p10_ns": 170.60859338613454,
+        "p90_ns": 177.62244848285036,
+        "min_ns": 168.94830334734934,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_warm_omp": {
+        "median_ns": 125.5724182414042,
+        "p10_ns": 124.80276492254916,
+        "p90_ns": 129.68820168879347,
+        "min_ns": 124.43408170526027,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_warm_hit_pct": 99.9969482421875,
+      "polypp_certified_omp": {
+        "median_ns": 1061.9014281232353,
+        "p10_ns": 1049.783789319747,
+        "p90_ns": 1083.2263365401218,
+        "min_ns": 1047.347351068595,
+        "n_polys": 32768,
+        "repeats": 7
+      },
+      "polypp_certified_escalated": 1
+    },
+    {
+      "degree": 16,
+      "n_batch": 16384,
+      "np_roots": {
+        "median_ns": 59874.188348961376,
+        "p10_ns": 58840.971013220646,
+        "p90_ns": 60441.9509957855,
+        "min_ns": 58582.66667928547,
+        "n_polys": 600,
+        "repeats": 3
+      },
+      "np_polyroots": {
+        "median_ns": 52185.67496437269,
+        "p10_ns": 52092.27499047605,
+        "p90_ns": 53119.33364525127,
+        "min_ns": 52068.92499700189,
+        "n_polys": 600,
+        "repeats": 3
+      },
+      "np_eigvals_batched": {
+        "median_ns": 27784.75720077722,
+        "p10_ns": 27742.659008822557,
+        "p90_ns": 28619.542432295475,
+        "min_ns": 27740.922362795573,
+        "n_polys": 8192,
+        "repeats": 7
+      },
+      "polypp_solve_poly_1t": {
+        "median_ns": 1999.463927759848,
+        "p10_ns": 1979.2061404899641,
+        "p90_ns": 2008.190186231218,
+        "min_ns": 1976.9935306612751,
+        "n_polys": 16384,
+        "repeats": 7
+      },
+      "polypp_solve_poly_omp": {
+        "median_ns": 436.5097048264488,
+        "p10_ns": 431.14509153951985,
+        "p90_ns": 444.49252918354887,
+        "min_ns": 427.0656113192217,
+        "n_polys": 16384,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_1t": {
+        "median_ns": 1915.7022705940108,
+        "p10_ns": 1903.5537103917477,
+        "p90_ns": 1926.0399056975075,
+        "min_ns": 1897.4954834050095,
+        "n_polys": 16384,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_omp": {
+        "median_ns": 355.1578977578629,
+        "p10_ns": 350.47385225084327,
+        "p90_ns": 363.32558543961113,
+        "min_ns": 348.0191033133906,
+        "n_polys": 16384,
+        "repeats": 7
+      },
+      "polypp_soa_fp32_omp": {
+        "median_ns": 194.41223209071268,
+        "p10_ns": 192.08669428394387,
+        "p90_ns": 202.10892301975036,
+        "min_ns": 191.9208365563918,
+        "n_polys": 16384,
+        "repeats": 7
+      },
+      "polypp_real_only_omp": {
+        "median_ns": 368.18768300861393,
+        "p10_ns": 362.01506325994615,
+        "p90_ns": 401.0261594800113,
+        "min_ns": 360.8776850683171,
+        "n_polys": 16384,
+        "repeats": 7
+      },
+      "polypp_cmplx_omp": {
+        "median_ns": 384.41308625181136,
+        "p10_ns": 377.20743399916046,
+        "p90_ns": 396.57619552713186,
+        "min_ns": 375.5263051630209,
+        "n_polys": 16384,
+        "repeats": 7
+      },
+      "polypp_warm_omp": {
+        "median_ns": 257.54650856413264,
+        "p10_ns": 253.6601559910423,
+        "p90_ns": 273.54320053518677,
+        "min_ns": 253.13391027736998,
+        "n_polys": 16384,
+        "repeats": 7
+      },
+      "polypp_warm_hit_pct": 100.0,
+      "polypp_certified_omp": {
+        "median_ns": 2432.4296870048556,
+        "p10_ns": 2401.0977170974,
+        "p90_ns": 2460.3857667671036,
+        "min_ns": 2394.116272341762,
+        "n_polys": 16384,
+        "repeats": 7
+      },
+      "polypp_certified_escalated": 0
+    },
+    {
+      "degree": 32,
+      "n_batch": 8192,
+      "np_roots": {
+        "median_ns": 147814.56801574677,
+        "p10_ns": 146179.1887646541,
+        "p90_ns": 149210.80803032964,
+        "min_ns": 145770.34395188093,
+        "n_polys": 250,
+        "repeats": 3
+      },
+      "np_polyroots": {
+        "median_ns": 138439.1438914463,
+        "p10_ns": 137906.14565368742,
+        "p90_ns": 141195.28790470213,
+        "min_ns": 137772.8960942477,
+        "n_polys": 250,
+        "repeats": 3
+      },
+      "np_eigvals_batched": {
+        "median_ns": 113554.1855461497,
+        "p10_ns": 113130.09433138177,
+        "p90_ns": 113866.0605477071,
+        "min_ns": 112856.67039828695,
+        "n_polys": 2048,
+        "repeats": 7
+      },
+      "polypp_solve_poly_1t": {
+        "median_ns": 7302.640749884404,
+        "p10_ns": 7245.015942913824,
+        "p90_ns": 7411.591796113726,
+        "min_ns": 7229.422607224478,
+        "n_polys": 8192,
+        "repeats": 7
+      },
+      "polypp_solve_poly_omp": {
+        "median_ns": 2294.327146046271,
+        "p10_ns": 2019.3838622617477,
+        "p90_ns": 2558.6641847041847,
+        "min_ns": 1963.286131001496,
+        "n_polys": 8192,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_1t": {
+        "median_ns": 7118.924926885484,
+        "p10_ns": 7095.336131612839,
+        "p90_ns": 7206.476611543167,
+        "min_ns": 7091.855589891338,
+        "n_polys": 8192,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_omp": {
+        "median_ns": 2226.859130871617,
+        "p10_ns": 1824.1267575547226,
+        "p90_ns": 2310.266233962466,
+        "min_ns": 1799.712279648702,
+        "n_polys": 8192,
+        "repeats": 7
+      },
+      "polypp_soa_fp32_omp": {
+        "median_ns": 1073.7576907615676,
+        "p10_ns": 958.3329585893807,
+        "p90_ns": 1188.630247384026,
+        "min_ns": 957.6817632250822,
+        "n_polys": 8192,
+        "repeats": 7
+      },
+      "polypp_real_only_omp": {
+        "median_ns": 1880.0850831723892,
+        "p10_ns": 1823.2448475430374,
+        "p90_ns": 2102.635668421726,
+        "min_ns": 1815.368896984637,
+        "n_polys": 8192,
+        "repeats": 7
+      },
+      "polypp_cmplx_omp": {
+        "median_ns": 2506.186522310827,
+        "p10_ns": 2045.802955308318,
+        "p90_ns": 2561.4229976156366,
+        "min_ns": 1945.514405576887,
+        "n_polys": 8192,
+        "repeats": 7
+      },
+      "polypp_warm_omp": {
+        "median_ns": 1544.6641832284058,
+        "p10_ns": 1197.18051792006,
+        "p90_ns": 1607.6687984423188,
+        "min_ns": 1179.3714591590287,
+        "n_polys": 8192,
+        "repeats": 7
+      },
+      "polypp_warm_hit_pct": 100.0,
+      "polypp_certified_omp": {
+        "median_ns": 24587.92674531196,
+        "p10_ns": 24386.40439095252,
+        "p90_ns": 24787.482612964595,
+        "min_ns": 24350.748049073445,
+        "n_polys": 2048,
+        "repeats": 7
+      },
+      "polypp_certified_escalated": 0
+    },
+    {
+      "degree": 64,
+      "n_batch": 4096,
+      "np_roots": {
+        "median_ns": 552158.1239299848,
+        "p10_ns": 548585.5959588662,
+        "p90_ns": 553151.2120040135,
+        "min_ns": 547692.4639660865,
+        "n_polys": 250,
+        "repeats": 3
+      },
+      "np_polyroots": {
+        "median_ns": 543981.9360617548,
+        "p10_ns": 542739.875195548,
+        "p90_ns": 544277.3376125842,
+        "min_ns": 542429.3599789963,
+        "n_polys": 250,
+        "repeats": 3
+      },
+      "np_eigvals_batched": {
+        "median_ns": 511350.49415051984,
+        "p10_ns": 510480.3923813961,
+        "p90_ns": 513183.4076280484,
+        "min_ns": 510313.59177500237,
+        "n_polys": 1024,
+        "repeats": 7
+      },
+      "polypp_solve_poly_1t": {
+        "median_ns": 28637.646728668642,
+        "p10_ns": 28478.716843949314,
+        "p90_ns": 29030.263381457644,
+        "min_ns": 28458.399903286136,
+        "n_polys": 4096,
+        "repeats": 7
+      },
+      "polypp_solve_poly_omp": {
+        "median_ns": 14644.917726513995,
+        "p10_ns": 14602.773923400036,
+        "p90_ns": 14721.787647431483,
+        "min_ns": 14590.795899493969,
+        "n_polys": 4096,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_1t": {
+        "median_ns": 28224.65234686433,
+        "p10_ns": 28095.771438074735,
+        "p90_ns": 28467.32612198366,
+        "min_ns": 28067.16040026913,
+        "n_polys": 4096,
+        "repeats": 7
+      },
+      "polypp_soa_fp64_omp": {
+        "median_ns": 14907.705079281186,
+        "p10_ns": 14179.688575666205,
+        "p90_ns": 15912.538184181813,
+        "min_ns": 14169.035644329142,
+        "n_polys": 4096,
+        "repeats": 7
+      },
+      "polypp_soa_fp32_omp": {
+        "median_ns": 7516.07714732927,
+        "p10_ns": 7451.61098762992,
+        "p90_ns": 8203.604345169424,
+        "min_ns": 7441.058102131137,
+        "n_polys": 4096,
+        "repeats": 7
+      },
+      "polypp_real_only_omp": {
+        "median_ns": 14462.908204393443,
+        "p10_ns": 14263.56162284037,
+        "p90_ns": 16472.369824782618,
+        "min_ns": 14131.963133934278,
+        "n_polys": 4096,
+        "repeats": 7
+      },
+      "polypp_cmplx_omp": {
+        "median_ns": 14759.859134017006,
+        "p10_ns": 14531.101074055641,
+        "p90_ns": 15872.845409603542,
+        "min_ns": 14523.913087316487,
+        "n_polys": 4096,
+        "repeats": 7
+      },
+      "polypp_warm_omp": {
+        "median_ns": 8165.201172971592,
+        "p10_ns": 8035.444773213385,
+        "p90_ns": 8293.8203604499,
+        "min_ns": 8031.083496007341,
+        "n_polys": 4096,
+        "repeats": 7
+      },
+      "polypp_warm_hit_pct": 100.0,
+      "polypp_certified_omp": {
+        "median_ns": 88439.47559000753,
+        "p10_ns": 87000.06026174378,
+        "p90_ns": 92937.20742107325,
+        "min_ns": 86963.67822835782,
+        "n_polys": 2048,
+        "repeats": 7
+      },
+      "polypp_certified_escalated": 0
+    }
+  ],
+  "accuracy_oracle_suite": [
+    {
+      "id": "near_biquadratic_q4",
+      "label": "Near-biquadratic quartic (x^4 + 1e-14 x^2 + 1e-16 x - 7)",
+      "degree": 4,
+      "np_roots": {
+        "max_berr": 1.395095804259038e-15,
+        "max_ferr": 7.461115760216756e-16
+      },
+      "polypp_fp64": {
+        "max_berr": 1.6116705846066732e-16,
+        "max_ferr": 1.3651039253465333e-16
+      },
+      "polypp_certified": {
+        "max_berr": 1.6116705846066732e-16,
+        "max_ferr": 1.3651039253465333e-16,
+        "all_certified": true,
+        "escalated": 0,
+        "max_radius": 1.5658365026812973e-15,
+        "disks_sound": true,
+        "status_counts": {
+          "certified": 4,
+          "isolated": 0,
+          "clustered": 0,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "id": "toms_remark2022_c25",
+      "label": "ACM TOMS Remark 2022 Case 25 (D=4)",
+      "degree": 4,
+      "np_roots": {
+        "max_berr": 5.643542857811558e-16,
+        "max_ferr": 6.459097227846003e-16
+      },
+      "polypp_fp64": {
+        "max_berr": 3.993516441835375e-17,
+        "max_ferr": 6.938893903907228e-18
+      },
+      "polypp_certified": {
+        "max_berr": 3.993516441835375e-17,
+        "max_ferr": 6.938893903907228e-18,
+        "all_certified": true,
+        "escalated": 0,
+        "max_radius": 5.329127288957489e-15,
+        "disks_sound": true,
+        "status_counts": {
+          "certified": 4,
+          "isolated": 0,
+          "clustered": 0,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "id": "wide_scale_d4",
+      "label": "Wide-scale roots {1e6, 1e3, 1, 1e-3} (D=4)",
+      "degree": 4,
+      "np_roots": {
+        "max_berr": 2.66754592711733e-16,
+        "max_ferr": 5.820766091346741e-16
+      },
+      "polypp_fp64": {
+        "max_berr": 1.1856755935669462e-16,
+        "max_ferr": 1.1102230246251565e-16
+      },
+      "polypp_certified": {
+        "max_berr": 1.1856755935669462e-16,
+        "max_ferr": 1.1102230246251565e-16,
+        "all_certified": true,
+        "escalated": 0,
+        "max_radius": 9.078464989303252e-10,
+        "disks_sound": true,
+        "status_counts": {
+          "certified": 4,
+          "isolated": 0,
+          "clustered": 0,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "id": "wilkinson_10",
+      "label": "Wilkinson W_10",
+      "degree": 10,
+      "np_roots": {
+        "max_berr": 4.422949100161437e-16,
+        "max_ferr": 5.989206590990242e-10
+      },
+      "polypp_fp64": {
+        "max_berr": 2.6054728897814626e-17,
+        "max_ferr": 4.409784066735039e-11
+      },
+      "polypp_certified": {
+        "max_berr": 2.6054728897814626e-17,
+        "max_ferr": 7.695695251645811e-13,
+        "all_certified": true,
+        "escalated": 1,
+        "max_radius": 5.495265108344397e-12,
+        "disks_sound": true,
+        "status_counts": {
+          "certified": 10,
+          "isolated": 0,
+          "clustered": 0,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "id": "wilkinson_15",
+      "label": "Wilkinson W_15",
+      "degree": 15,
+      "np_roots": {
+        "max_berr": 1.8966310004008229e-16,
+        "max_ferr": 4.061887302064804e-07
+      },
+      "polypp_fp64": {
+        "max_berr": 1.1780954789956532e-14,
+        "max_ferr": 8.401536506088726e-05
+      },
+      "polypp_certified": {
+        "max_berr": 3.085008788880494e-15,
+        "max_ferr": 7.404021093289763e-13,
+        "all_certified": true,
+        "escalated": 1,
+        "max_radius": 7.552841917264895e-13,
+        "disks_sound": true,
+        "status_counts": {
+          "certified": 15,
+          "isolated": 0,
+          "clustered": 0,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "id": "wilkinson_20",
+      "label": "Wilkinson W_20 (FP64 coeffs)",
+      "degree": 20,
+      "np_roots": {
+        "max_berr": 4.593804659285476e-16,
+        "max_ferr": 0.0066959824398653495
+      },
+      "polypp_fp64": {
+        "max_berr": 1.656580444166335e-14,
+        "max_ferr": 0.10095140238818943
+      },
+      "polypp_certified": {
+        "max_berr": 4.0395214500687054e-20,
+        "max_ferr": 3.48210802451232e-18,
+        "all_certified": true,
+        "escalated": 1,
+        "max_radius": 1.14877800647538e-15,
+        "disks_sound": true,
+        "status_counts": {
+          "certified": 20,
+          "isolated": 0,
+          "clustered": 0,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "id": "mignotte_10",
+      "label": "Mignotte z^10 - (100z - 1)^2",
+      "degree": 10,
+      "np_roots": {
+        "max_berr": 1.2997188017558019e-14,
+        "max_ferr": 5.67086504490999e-10
+      },
+      "polypp_fp64": {
+        "max_berr": 4.926671382619662e-15,
+        "max_ferr": 1.4028544010769233e-09
+      },
+      "polypp_certified": {
+        "max_berr": 6.601600043752787e-16,
+        "max_ferr": 1.4054466935824845e-16,
+        "all_certified": true,
+        "escalated": 1,
+        "max_radius": 5.352804048599602e-16,
+        "disks_sound": true,
+        "status_counts": {
+          "certified": 10,
+          "isolated": 0,
+          "clustered": 0,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "id": "shifted_triple_cluster",
+      "label": "Shifted triple cluster ((z-10)^3 - 1e-12)(z+2)(z-1)",
+      "degree": 5,
+      "np_roots": {
+        "max_berr": 1.1286698071881584e-15,
+        "max_ferr": 7.392269959554433e-07
+      },
+      "polypp_fp64": {
+        "max_berr": 2.7266780065169077e-15,
+        "max_ferr": 1.7452245909256806e-05
+      },
+      "polypp_certified": {
+        "max_berr": 2.505219188770823e-17,
+        "max_ferr": 2.0758717857477644e-20,
+        "all_certified": true,
+        "escalated": 1,
+        "max_radius": 6.975315328952321e-16,
+        "disks_sound": true,
+        "status_counts": {
+          "certified": 5,
+          "isolated": 0,
+          "clustered": 0,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "id": "exact_mult4_root",
+      "label": "Exact multiplicity-4 root (z-2)^4 (z+3) (z^2+1)",
+      "degree": 7,
+      "np_roots": {
+        "max_berr": 1.1422047578448107e-15,
+        "max_ferr": 9.249004722054574e-05
+      },
+      "polypp_fp64": {
+        "max_berr": 4.931694344910063e-15,
+        "max_ferr": 0.0004077209086204141
+      },
+      "polypp_certified": {
+        "max_berr": 1.0610966859004052e-16,
+        "max_ferr": 2.2683060652886516e-16,
+        "all_certified": false,
+        "escalated": 1,
+        "max_radius": 2.4475133898376323e-07,
+        "disks_sound": true,
+        "status_counts": {
+          "certified": 3,
+          "isolated": 0,
+          "clustered": 4,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "id": "harmonic_12",
+      "label": "Harmonic roots {1/k : k=1..12}",
+      "degree": 12,
+      "np_roots": {
+        "max_berr": 3.19252846042424e-15,
+        "max_ferr": 1.3861142830751128e-08
+      },
+      "polypp_fp64": {
+        "max_berr": 1.565370632306612e-16,
+        "max_ferr": 6.680788545237779e-10
+      },
+      "polypp_certified": {
+        "max_berr": 5.095145252367963e-17,
+        "max_ferr": 1.3739009929738882e-13,
+        "all_certified": true,
+        "escalated": 1,
+        "max_radius": 1.4015114250767872e-13,
+        "disks_sound": true,
+        "status_counts": {
+          "certified": 12,
+          "isolated": 0,
+          "clustered": 0,
+          "unresolved": 0
+        }
+      }
+    }
+  ],
+  "mixed_batch_escalation": {
+    "degree": 15,
+    "n_total": 10000,
+    "n_hard_injected": 100,
+    "np_eigvals_batched": {
+      "timing": {
+        "median_ns": 24425.572497420944,
+        "p10_ns": 24339.913998846896,
+        "p90_ns": 24787.017691414803,
+        "min_ns": 24237.975492724217,
+        "n_polys": 2000,
+        "repeats": 7
+      },
+      "hard_lane_max_ferr": 4.061887302064804e-07
+    },
+    "polypp_fp64_omp": {
+      "timing": {
+        "median_ns": 603.6305014276877,
+        "p10_ns": 435.5719604063779,
+        "p90_ns": 648.4248396009207,
+        "min_ns": 434.8596994532272,
+        "n_polys": 10000,
+        "repeats": 7
+      },
+      "hard_lane_max_ferr": 8.406852723703353e-05
+    },
+    "polypp_certified_omp": {
+      "timing": {
+        "median_ns": 3566.9773002155125,
+        "p10_ns": 3475.275558885187,
+        "p90_ns": 3591.2085988093168,
+        "min_ns": 3456.4999979920685,
+        "n_polys": 10000,
+        "repeats": 7
+      },
+      "escalated_lanes": 100,
+      "certified_roots_pct": 100.0,
+      "hard_lane_max_ferr": 7.386350486461339e-13
+    }
+  }
+}
