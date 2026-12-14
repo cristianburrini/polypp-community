@@ -8,6 +8,7 @@
 
 #include <polybench/polybench.hpp>
 #include <polypp/polypp_capi.h>
+#include "market_omp_config.hpp"
 
 #include <algorithm>
 #include <complex>
@@ -175,7 +176,7 @@ public:
             if (req.is_complex) {
                 if (use_omp_) {
                     polypp_solve_batch_cmplx_float_omp(D, N, cr_f32_.data(), ci_f32_.data(),
-                                                       re_f32_.data(), im_f32_.data(), 64);
+                                                       re_f32_.data(), im_f32_.data(), kMarketOmpChunk);
                 } else {
                     polypp_solve_batch_cmplx_float(D, N, cr_f32_.data(), ci_f32_.data(),
                                                    re_f32_.data(), im_f32_.data());
@@ -183,7 +184,7 @@ public:
             } else {
                 auto fv = req.flat_view<float>();
                 if (use_omp_) {
-                    polypp_solve_batch_float_omp(D, N, fv.data, re_f32_.data(), im_f32_.data(), 64);
+                    polypp_solve_batch_float_omp(D, N, fv.data, re_f32_.data(), im_f32_.data(), kMarketOmpChunk);
                 } else {
                     polypp_solve_batch_float(D, N, fv.data, re_f32_.data(), im_f32_.data());
                 }
@@ -248,7 +249,7 @@ public:
                     esc = polypp_solve_batch_certified_cmplx_double_omp(
                         D, N, cr_.data(), ci_.data(), re_.data(), im_.data(),
                         rad_.data(), cid_.data(), st_.data(),
-                        req.options.rel_tol, req.options.abs_tol, 1, 16);
+                        req.options.rel_tol, req.options.abs_tol, 1, kMarketOmpChunk);
                 } else {
                     esc = polypp_solve_batch_certified_cmplx_double(
                         D, N, cr_.data(), ci_.data(), re_.data(), im_.data(),
@@ -261,7 +262,7 @@ public:
                     esc = polypp_solve_batch_certified_double_omp(
                         D, N, fv.data, re_.data(), im_.data(),
                         rad_.data(), cid_.data(), st_.data(),
-                        req.options.rel_tol, req.options.abs_tol, 1, 16);
+                        req.options.rel_tol, req.options.abs_tol, 1, kMarketOmpChunk);
                 } else {
                     esc = polypp_solve_batch_certified_double(
                         D, N, fv.data, re_.data(), im_.data(),
@@ -301,7 +302,7 @@ public:
                     if (t == 0) {
                         if (use_omp_) {
                             polypp_solve_batch_cmplx_double_omp(D, L, step_cr_.data(), step_ci_.data(),
-                                                                re_.data(), im_.data(), 64);
+                                                                re_.data(), im_.data(), kMarketOmpChunk);
                         } else {
                             polypp_solve_batch_cmplx_double(D, L, step_cr_.data(), step_ci_.data(),
                                                             re_.data(), im_.data());
@@ -314,7 +315,7 @@ public:
                         std::size_t nhits = use_omp_
                             ? polypp_try_solve_batch_warm_cmplx_double_omp(
                                   D, L, step_cr_.data(), step_ci_.data(), re_.data(), im_.data(),
-                                  hre_.data(), him_.data(), hvalid_.data(), hits_.data(), 12, 1e-12, 64)
+                                  hre_.data(), him_.data(), hvalid_.data(), hits_.data(), 12, 1e-12, kMarketOmpChunk)
                             : polypp_try_solve_batch_warm_cmplx_double(
                                   D, L, step_cr_.data(), step_ci_.data(), re_.data(), im_.data(),
                                   hre_.data(), him_.data(), hvalid_.data(), hits_.data(), 12, 1e-12);
@@ -322,7 +323,7 @@ public:
                             if (use_omp_) {
                                 polypp_solve_batch_warm_cmplx_double_omp(
                                     D, L, step_cr_.data(), step_ci_.data(), re_.data(), im_.data(),
-                                    hre_.data(), him_.data(), hvalid_.data(), 12, 1e-12, 64);
+                                    hre_.data(), him_.data(), hvalid_.data(), 12, 1e-12, kMarketOmpChunk);
                             } else {
                                 polypp_solve_batch_warm_cmplx_double(
                                     D, L, step_cr_.data(), step_ci_.data(), re_.data(), im_.data(),
@@ -335,7 +336,7 @@ public:
                     auto sv = req.step_view<double>(t);
                     if (t == 0) {
                         if (use_omp_) {
-                            polypp_solve_batch_double_omp(D, L, sv.data, re_.data(), im_.data(), 64);
+                            polypp_solve_batch_double_omp(D, L, sv.data, re_.data(), im_.data(), kMarketOmpChunk);
                         } else {
                             polypp_solve_batch_double(D, L, sv.data, re_.data(), im_.data());
                         }
@@ -347,7 +348,7 @@ public:
                         std::size_t nhits = use_omp_
                             ? polypp_try_solve_batch_warm_double_omp(
                                   D, L, sv.data, re_.data(), im_.data(),
-                                  hre_.data(), him_.data(), hvalid_.data(), hits_.data(), 12, 1e-12, 64)
+                                  hre_.data(), him_.data(), hvalid_.data(), hits_.data(), 12, 1e-12, kMarketOmpChunk)
                             : polypp_try_solve_batch_warm_double(
                                   D, L, sv.data, re_.data(), im_.data(),
                                   hre_.data(), him_.data(), hvalid_.data(), hits_.data(), 12, 1e-12);
@@ -355,7 +356,7 @@ public:
                             if (use_omp_) {
                                 polypp_solve_batch_warm_double_omp(
                                     D, L, sv.data, re_.data(), im_.data(),
-                                    hre_.data(), him_.data(), hvalid_.data(), 12, 1e-12, 64);
+                                    hre_.data(), him_.data(), hvalid_.data(), 12, 1e-12, kMarketOmpChunk);
                             } else {
                                 polypp_solve_batch_warm_double(
                                     D, L, sv.data, re_.data(), im_.data(),
@@ -372,14 +373,14 @@ public:
         // Standard cold FP64 path
         if (req.is_complex) {
             if (use_omp_) {
-                polypp_solve_batch_cmplx_double_omp(D, N, cr_.data(), ci_.data(), re_.data(), im_.data(), 64);
+                polypp_solve_batch_cmplx_double_omp(D, N, cr_.data(), ci_.data(), re_.data(), im_.data(), kMarketOmpChunk);
             } else {
                 polypp_solve_batch_cmplx_double(D, N, cr_.data(), ci_.data(), re_.data(), im_.data());
             }
         } else {
             auto fv = req.flat_view<double>();
             if (use_omp_) {
-                polypp_solve_batch_double_omp(D, N, fv.data, re_.data(), im_.data(), 64);
+                polypp_solve_batch_double_omp(D, N, fv.data, re_.data(), im_.data(), kMarketOmpChunk);
             } else {
                 polypp_solve_batch_double(D, N, fv.data, re_.data(), im_.data());
             }
@@ -517,7 +518,7 @@ public:
         auto fv = req.flat_view<double>();
         if (use_omp_) {
             polypp_solve_batch_real_double_omp(req.degree, req.num_polys, fv.data,
-                                               real_roots_.data(), nreal_.data(), 64);
+                                               real_roots_.data(), nreal_.data(), kMarketOmpChunk);
         } else {
             polypp_solve_batch_real_double(req.degree, req.num_polys, fv.data,
                                            real_roots_.data(), nreal_.data());

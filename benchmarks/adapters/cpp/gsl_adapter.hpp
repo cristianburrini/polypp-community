@@ -6,6 +6,7 @@
 #pragma once
 
 #include <polybench/polybench.hpp>
+#include "market_omp_config.hpp"
 
 #ifdef POLYPP_BENCH_HAS_GSL
 #include <gsl/gsl_errno.h>
@@ -63,7 +64,7 @@ public:
                     gsl_poly_complex_workspace* ws = (D >= 2) ? gsl_poly_complex_workspace_alloc(static_cast<size_t>(D + 1)) : nullptr;
                     std::vector<double> c(static_cast<std::size_t>(D) + 1);
                     std::vector<double> z(2 * static_cast<std::size_t>(D));
-#pragma omp for schedule(dynamic, 16)
+#pragma omp for schedule(dynamic, kMarketOmpChunk)
                     for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(N); ++j) {
                         for (int k = 0; k <= D; ++k) c[static_cast<std::size_t>(k)] = fv.row(k)[static_cast<std::size_t>(j)];
                         solve_one(c.data(), D, ws, z.data(), resp.poly_roots(static_cast<std::size_t>(j)));

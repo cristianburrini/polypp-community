@@ -8,6 +8,7 @@
 #pragma once
 
 #include <polybench/polybench.hpp>
+#include "market_omp_config.hpp"
 
 #ifdef POLYPP_BENCH_HAS_YUKSEL
 #if defined(__GNUC__) || defined(__clang__)
@@ -155,7 +156,7 @@ public:
 
 #if defined(POLYPP_BENCH_HAS_OMP) && defined(_OPENMP)
         if (use_omp_) {
-#pragma omp parallel for schedule(dynamic, 16)
+#pragma omp parallel for schedule(dynamic, kMarketOmpChunk)
             for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(N); ++j) {
                 solve_idx(static_cast<std::size_t>(j));
             }
