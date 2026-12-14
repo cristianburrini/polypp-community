@@ -181,7 +181,13 @@ def test_benchmarks_use_public_sdk_only() -> None:
     check_files = (
         list((BENCH_DIR / "cpp").rglob("*"))
         + list((BENCH_DIR / "python").rglob("*.py"))
-        + [BENCH_DIR / "CMakeLists.txt", BENCH_DIR / "run_benchmarks.py", BENCH_DIR / "notebooks" / "build_notebooks.py"]
+        + list((BENCH_DIR / "adapters").rglob("*.py"))
+        + [
+            BENCH_DIR / "CMakeLists.txt",
+            BENCH_DIR / "run_benchmarks.py",
+            BENCH_DIR / "polybench_compare.py",
+            BENCH_DIR / "notebooks" / "build_notebooks.py",
+        ]
     )
     for path in check_files:
         if not path.is_file():
@@ -205,3 +211,34 @@ def test_whitepaper_exists_and_links_resolve() -> None:
         assert not target.startswith(".."), f"Link escapes benchmarks/ directory: {target}"
         resolved = (WHITEPAPER_PATH.parent / target).resolve()
         assert resolved.exists(), f"Broken link in WHITEPAPER.md: {target} -> {resolved}"
+
+
+def test_polybench_community_adapters(tmp_path: Path) -> None:
+    """Verify community NumPy adapters execute cleanly under polybench."""
+    pb = pytest.importorskip("polybench")
+    import sys
+    import numpy as np
+
+    sys.path.insert(0, str(BENCH_DIR))
+    from adapters.python.numpy_adapters import NumpyBatchedEigvalsAdapter, NumpyRootsLoopAdapter
+
+    shard = tmp_path / "quad.pbench"
+    pb.write_pbench_file(
+        shard,
+        dataset_id="community_smoke",
+        meta={"summary": "Smoke test", "tags": ["smoke"]},
+        coeffs_list=[[-2.0, -1.0, 1.0], [6.0, -5.0, 1.0]],
+        roots_dd_list=[
+            np.array([[2.0, 0.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0]]),
+            np.array([[2.0, 0.0, 0.0, 0.0], [3.0, 0.0, 0.0, 0.0]]),
+        ],
+    )
+    ds = pb.read_pbench_file(shard)
+    runner = pb.Runner()
+    rep = runner.compare(
+        [NumpyBatchedEigvalsAdapter(), NumpyRootsLoopAdapter()],
+        [ds],
+        mode="full",
+        gate=pb.GatePolicy(max_bwd_err=1e-12, max_fwd_err=1e-12),
+    )
+    assert rep.all_passed

@@ -14,6 +14,8 @@ Reproducible C++17 and Python/NumPy benchmark harnesses comparing **`polypp`** a
 | **[notebooks/03_executive_summary_and_nag_comparison.ipynb](notebooks/03_executive_summary_and_nag_comparison.ipynb)** | Executed interactive report: Executive scorecard, Throughput vs. Accuracy Pareto frontier, full capability/diagnostics matrix (including NAG `C02AGF` / `poly_real_fpml`), and live NAG plug-in table |
 | **[cpp/bench_cpp.cpp](cpp/bench_cpp.cpp)** | Self-contained C++17 benchmark binary (auto-detects Eigen3, GSL, MPSolve `libmps`, Boost/MPFR/MPC, and optional NAG C Library) |
 | **[python/bench_python.py](python/bench_python.py)** | Self-contained Python/NumPy/SciPy/mpmath/optional-NAG benchmark harness |
+| **[polybench_compare.py](polybench_compare.py)** | Standardized Pareto accuracy-vs-throughput runner powered by [`polybench`](https://github.com/cristianburrini/polybench) (MIT) |
+| **[adapters/python/](adapters/python/)** | Pluggable `polybench.SolverAdapter` implementations for released `polypp` wheels and NumPy baselines (`np.linalg.eigvals`, `np.roots`) |
 | **[run_benchmarks.py](run_benchmarks.py)** | One-command orchestrator: builds binaries, runs C++ & Python suites, executes all notebooks in place, and regenerates all high-DPI figures |
 | **[results/](results/)** | Raw JSON measurements (`cpp_results.json`, `python_results.json`) and generated high-DPI figures (`results/figures/*.png`) |
 
@@ -86,3 +88,20 @@ Because the NAG Library is proprietary commercial software, live NAG timings are
 3. **No CLI subprocess tax on MPSolve**: MPSolve 3.2 is called directly in-process via `<mps/mps.h>` (`libmps`, `MPS_ALGORITHM_SECULAR_GA`), with `n_threads=1` on low/medium degrees so MPSolve is not penalized by pthread pool startup overhead.
 4. **Best-case competitor setups**: Eigen3 uses compile-time fixed-size `PolynomialSolver<double, D>` for $D \in \{4, 8, 10, 16\}$ and is wrapped in `#pragma omp parallel for` for multi-core parity. GSL pre-allocates `gsl_poly_complex_workspace` outside timed loops and uses thread-local workspaces under OpenMP. NumPy is benchmarked with **both** `np.roots` and vectorized batched `np.linalg.eigvals` on companion matrices.
 5. **Implementation-independent accuracy metrics**: Every accuracy claim is verified via 80-bit/80-digit normwise backward error $\eta(z_i) = |P(z_i)| / \sum_k |c_k|\,|z_i|^k$ and exact Hungarian-matched forward root error against a 256-bit MPSolve / 80-digit `mpmath` oracle.
+
+---
+
+## Standardized Evaluation with `polybench` (MIT)
+
+You can also evaluate released `polypp` wheels against vectorized `np.linalg.eigvals` (and your own custom solver adapters) on the federated 256-bit MPSolve oracle shards published in [`cristianburrini/polybench`](https://github.com/cristianburrini/polybench):
+
+```bash
+pip install polypp git+https://github.com/cristianburrini/polybench.git@v1.0.1
+
+# Run targeted Pareto evaluation across TOMS Table 1-26, Near-Biquadratic, and Samples B/F
+python3 benchmarks/polybench_compare.py \
+  --dataset quartic_toms_table1_26 \
+  --dataset quartic_near_biquad_stress \
+  --dataset quartic_sample_f \
+  --mode full --include-certified
+```
