@@ -1,0 +1,153 @@
+name: polypp Market Comparison Dashboard
+
+on:
+  workflow_dispatch:
+    inputs:
+      polypp_release_tag:
+        description: "Release tag in cristianburrini/polypp-releases (e.g., v2.0.0; empty = latest)"
+        required: false
+        default: ""
+        type: string
+      hw_tier:
+        description: "Hardware tier label (provisional-market-hw or certified-reference)"
+        required: false
+        default: "provisional-market-hw"
+        type: string
+      per_dataset:
+        description: "Sample size per shard for market comparison (0 = full)"
+        required: false
+        default: "256"
+        type: string
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: polypp-market-pages
+  cancel-in-progress: false
+
+jobs:
+  market-benchmark:
+    name: Build & Run polybench Market Comparison (polypp SDK vs Eigen3, GSL, MPSolve, NumPy, SciPy, Ferrari)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout pinned polybench MIT framework (v1.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: cristianburrini/polybench
+          ref: v1.2.0
+          path: _polybench
+
+      - name: Install C++ competitor libraries (Eigen3, GSL, MPSolve, GMP) and Python baselines (NumPy, SciPy)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake libeigen3-dev libgsl-dev libmps-dev libgmp-dev \
+            python3 python3-pip python3-venv curl ca-certificates
+          python3 -m venv /tmp/benchvenv
+          /tmp/benchvenv/bin/pip install --upgrade pip
+          /tmp/benchvenv/bin/pip install numpy scipy pytest nbformat
+          /tmp/benchvenv/bin/pip install -e _polybench/python
+
+      - name: Download released polypp Binary SDK & Python wheel from cristianburrini/polypp-releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p _sdk_dl _sdk
+          TAG="${{ inputs.polypp_release_tag }}"
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release view --repo cristianburrini/polypp-releases --json tagName --jq '.tagName')
+          fi
+          echo "POLYPP_RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          gh release download "$TAG" --repo cristianburrini/polypp-releases \
+            --pattern "*linux-x86_64-omp*.tar.gz" --pattern "*.whl" -D _sdk_dl
+          tar -xzf _sdk_dl/*linux-x86_64-omp*.tar.gz -C _sdk --strip-components=1
+          /tmp/benchvenv/bin/pip install _sdk_dl/*.whl
+
+      - name: Fetch and SHA-256 verify polybench datasets-v3 (40 shards)
+        run: |
+          /tmp/benchvenv/bin/python -m polybench.cli fetch \
+            --manifest _polybench/manifests/public_manifest.json \
+            --cache-dir /tmp/polybench_cache
+
+      - name: Build and run C++ polybench Market Comparison (polypp SDK vs Eigen3, GSL, MPSolve)
+        run: |
+          cmake -S benchmarks -B build_market \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/_sdk" \
+            -DPOLYBENCH_INCLUDE_DIR="$PWD/_polybench/include"
+          cmake --build build_market --target polybench_market_cpp --parallel
+          MODE="sample"
+          PER_DS="${{ inputs.per_dataset || '256' }}"
+          if [ "$PER_DS" = "0" ]; then MODE="full"; fi
+          ./build_market/polybench_market_cpp \
+            --manifest _polybench/manifests/public_manifest.json \
+            --cache-dir /tmp/polybench_cache \
+            --mode "$MODE" --per-dataset "$PER_DS" --repeats 3 \
+            --report-json /tmp/market_cpp.json
+
+      - name: Run Python polybench Market Comparison (polypp wheel vs NumPy, SciPy, Ferrari)
+        run: |
+          MODE="sample"
+          PER_DS="${{ inputs.per_dataset || '256' }}"
+          if [ "$PER_DS" = "0" ]; then MODE="full"; fi
+          /tmp/benchvenv/bin/python benchmarks/polybench_compare.py \
+            --manifest _polybench/manifests/public_manifest.json \
+            --cache-dir /tmp/polybench_cache \
+            --mode "$MODE" --per-dataset "$PER_DS" --repeats 3 \
+            --all-competitors \
+            --report-json /tmp/market_py.json
+
+      - name: Build Public Market Comparison Dashboard (HTML + Markdown)
+        run: |
+          CPU_MODEL=$(grep -m1 "model name" /proc/cpuinfo | cut -d: -f2 | xargs || echo "github-hosted x86_64")
+          HW_TIER="${{ inputs.hw_tier || 'provisional-market-hw' }}"
+          /tmp/benchvenv/bin/python -m polybench.cli dashboard ingest \
+            --report /tmp/market_cpp.json \
+            --report /tmp/market_py.json \
+            --history /tmp/market_history.jsonl \
+            --platform linux-x86_64 \
+            --compiler "g++ $(g++ -dumpversion) + Python 3.12" \
+            --entry-point "market-comparison" \
+            --hw-tier "$HW_TIER" \
+            --cpu-model "$CPU_MODEL" \
+            --commit-sha "${POLYPP_RELEASE_TAG:-latest}" \
+            --branch main
+          /tmp/benchvenv/bin/python -m polybench.cli dashboard build \
+            --history /tmp/market_history.jsonl \
+            --out-dir _site \
+            --title "polypp Market Comparison Leaderboard (${POLYPP_RELEASE_TAG:-latest})"
+          cat _site/DASHBOARD.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Upload Market Comparison JSON & HTML artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: polypp-market-dashboard
+          path: |
+            /tmp/market_cpp.json
+            /tmp/market_py.json
+            _site/index.html
+            _site/DASHBOARD.md
+
+  deploy-pages:
+    name: Deploy Public Market Leaderboard to GitHub Pages
+    needs: market-benchmark
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
