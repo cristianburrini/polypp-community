@@ -108,6 +108,12 @@ else()
     message(STATUS "[polypp_bench] NAG C Library not configured (pass -DNAG_INCLUDE_DIR=... -DNAG_LIBRARY=... to enable)")
 endif()
 
+# Optional Cem Yuksel cyPolynomial (MIT, cemyuksel/cyCodeBase) real-roots-only competitor
+set(YUKSEL_INCLUDE_DIR "" CACHE PATH "Optional path to Cem Yuksel cyCodeBase headers (cyPolynomial.h)")
+if(NOT YUKSEL_INCLUDE_DIR)
+    find_path(YUKSEL_INCLUDE_DIR NAMES cyPolynomial.h)
+endif()
+
 # Optional polybench MIT Market Comparison C++ runner
 # Pass -DPOLYBENCH_INCLUDE_DIR=/path/to/polybench/include to enable
 set(POLYBENCH_INCLUDE_DIR "" CACHE PATH "Optional path to MIT polybench include/ directory")
@@ -156,6 +162,13 @@ if(POLYBENCH_INCLUDE_DIR)
             target_link_libraries(polybench_market_cpp PRIVATE "${GSL_CBLAS_LIBRARY}")
         endif()
         target_compile_definitions(polybench_market_cpp PRIVATE POLYPP_BENCH_HAS_GSL=1)
+    endif()
+    if(YUKSEL_INCLUDE_DIR)
+        target_include_directories(polybench_market_cpp PRIVATE "${YUKSEL_INCLUDE_DIR}")
+        target_compile_definitions(polybench_market_cpp PRIVATE POLYPP_BENCH_HAS_YUKSEL=1)
+        message(STATUS "[polypp_bench] Yuksel cyPolynomial found: ${YUKSEL_INCLUDE_DIR}")
+    else()
+        message(STATUS "[polypp_bench] Yuksel cyPolynomial NOT configured (pass -DYUKSEL_INCLUDE_DIR=... to enable)")
     endif()
     message(STATUS "[polypp_bench] polybench_market_cpp enabled (${POLYBENCH_INCLUDE_DIR})")
 else()

@@ -76,12 +76,20 @@ jobs:
             --manifest _polybench/manifests/public_manifest.json \
             --cache-dir /tmp/polybench_cache
 
-      - name: Build and run C++ polybench Market Comparison (polypp SDK vs Eigen3, GSL, MPSolve)
+      - name: Fetch pinned Yuksel cyPolynomial headers (MIT, cemyuksel/cyCodeBase)
+        run: |
+          mkdir -p _yuksel
+          YUKSEL_SHA="62da186e0b2f2d3673d1f18386c66caf5798cd9b"
+          curl -fsSL "https://raw.githubusercontent.com/cemyuksel/cyCodeBase/${YUKSEL_SHA}/cyPolynomial.h" -o _yuksel/cyPolynomial.h
+          curl -fsSL "https://raw.githubusercontent.com/cemyuksel/cyCodeBase/${YUKSEL_SHA}/cyCore.h" -o _yuksel/cyCore.h
+
+      - name: Build and run C++ polybench Market Comparison (polypp SDK vs Eigen3, GSL, MPSolve, Yuksel)
         run: |
           cmake -S benchmarks -B build_market \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$PWD/_sdk" \
-            -DPOLYBENCH_INCLUDE_DIR="$PWD/_polybench/include"
+            -DPOLYBENCH_INCLUDE_DIR="$PWD/_polybench/include" \
+            -DYUKSEL_INCLUDE_DIR="$PWD/_yuksel"
           cmake --build build_market --target polybench_market_cpp --parallel
           MODE="sample"
           PER_DS="${{ inputs.per_dataset || '256' }}"

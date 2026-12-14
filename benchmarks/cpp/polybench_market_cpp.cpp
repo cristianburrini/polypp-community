@@ -11,6 +11,7 @@
 #include "../adapters/cpp/eigen_adapter.hpp"
 #include "../adapters/cpp/gsl_adapter.hpp"
 #include "../adapters/cpp/mpsolve_pb_adapter.hpp"
+#include "../adapters/cpp/yuksel_adapter.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -166,9 +167,8 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Real-roots-only polypp C11 SDK evaluation
+    // Real-roots-only head-to-head comparison: polypp C11 SDK (1T & OMP) vs Yuksel cyPolynomial (1T & OMP)
     {
-        polypp_market::PolyppSdkRealOnlyAdapter real_ad(include_omp);
         Runner real_runner;
         real_runner.clear_evaluators();
         real_runner.add_evaluator(std::make_shared<RealRootEvaluator>());
@@ -176,8 +176,31 @@ int main(int argc, char** argv) {
         RunConfig rcfg = cfg;
         rcfg.eval_mode = EvalMode::REAL_ONLY;
         rcfg.default_gate.max_bwd_err = -1.0;
-        SolverReport rrep = real_runner.run_solver(real_ad, datasets, rcfg);
-        br.solvers.push_back(std::move(rrep));
+
+        std::vector<std::unique_ptr<ISolverAdapter>> real_owned;
+        real_owned.push_back(std::make_unique<polypp_market::PolyppSdkRealOnlyAdapter>(false));
+        if (include_omp) {
+            real_owned.push_back(std::make_unique<polypp_market::PolyppSdkRealOnlyAdapter>(true));
+        }
+#ifdef POLYPP_BENCH_HAS_YUKSEL
+        real_owned.push_back(std::make_unique<polypp_market::YukselMarketAdapter>(false, 1e-12, "f64"));
+        if (include_omp) {
+            real_owned.push_back(std::make_unique<polypp_market::YukselMarketAdapter>(true, 1e-12, "f64"));
+            real_owned.push_back(std::make_unique<polypp_market::YukselMarketAdapter>(true, 6e-7, "default"));
+        }
+#endif
+        for (auto& ra : real_owned) {
+            SolverReport rrep = real_runner.run_solver(*ra, datasets, rcfg);
+            for (auto& dm : rrep.datasets) {
+                if (dm.skipped) continue;
+                auto wc = dm.scalars.find("nreal_well_cond_mismatches");
+                if (wc != dm.scalars.end() && wc->second > 0.0) {
+                    dm.passed = false;
+                    rrep.passed = false;
+                }
+            }
+            br.solvers.push_back(std::move(rrep));
+        }
     }
 
     std::cout << Reporter::to_markdown(br);
