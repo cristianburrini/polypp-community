@@ -184,6 +184,9 @@ def test_benchmarks_use_public_sdk_only() -> None:
         + list((BENCH_DIR / "adapters").rglob("*.py"))
         + list((BENCH_DIR / "adapters").rglob("*.hpp"))
         + list((BENCH_DIR / "adapters").rglob("*.cpp"))
+        + list((REPO_ROOT / "demos").rglob("*.hpp"))
+        + list((REPO_ROOT / "demos").rglob("*.cpp"))
+        + list((REPO_ROOT / "demos").rglob("CMakeLists.txt"))
         + [
             BENCH_DIR / "CMakeLists.txt",
             BENCH_DIR / "run_benchmarks.py",
@@ -197,6 +200,27 @@ def test_benchmarks_use_public_sdk_only() -> None:
         text = path.read_text(encoding="utf-8")
         for token in forbidden:
             assert token not in text, f"Private source reference {token!r} found in {path}"
+
+
+def test_raytrace_showcase_readme_and_assets() -> None:
+    """Verify the visual showcase demo has self-contained docs, valid PNG assets, and public SDK includes only."""
+    demo_dir = REPO_ROOT / "demos" / "raytrace_showcase"
+    readme = demo_dir / "README.md"
+    assert readme.is_file(), f"Missing showcase README: {readme}"
+    assert (demo_dir / "CMakeLists.txt").is_file()
+    for src_name in ("main.cpp", "math3d.hpp", "solvers.hpp", "renderer.hpp", "hud_font.hpp", "png_writer.hpp"):
+        assert (demo_dir / "src" / src_name).is_file(), f"Missing showcase source: {src_name}"
+
+    text = readme.read_text(encoding="utf-8")
+    for match in re.finditer(r"!\[[^\]]*\]\(([^)#]+)\)", text):
+        target = match.group(1).strip()
+        if target.startswith(("http://", "https://")):
+            continue
+        resolved = (demo_dir / target).resolve()
+        assert resolved.is_file(), f"Broken image link in showcase README: {target}"
+        raw = resolved.read_bytes()
+        assert raw[:8] == b"\x89PNG\r\n\x1a\n", f"Invalid PNG asset: {target}"
+        assert len(raw) < 1_000_000, f"Showcase PNG asset should be compressed (<1 MB): {target} ({len(raw)} bytes)"
 
 
 def test_whitepaper_exists_and_links_resolve() -> None:

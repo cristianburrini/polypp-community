@@ -8,6 +8,12 @@ Welcome to **`polypp-community`**, the open-source (MIT-licensed) hub for reprod
 
 ## Featured Technical Material
 
+### Interactive Real-Time Analytical Ray-Tracing & Precision Microscope Showcase (`D = 4` & `D = 6`)
+
+- **[Explore the Cross-Platform Visual Showcase (`demos/raytrace_showcase/README.md`)](demos/raytrace_showcase/README.md)** — Native Win32 (Windows) and X11 (Linux/WSLg + optional RTX CUDA) split-screen ray tracer comparing `polypp` CPU/CUDA head-to-head against Yuksel `cyPolynomial` and Classic Ferrari FP32 across 5 speed & precision presets with a live **FP64 Oracle Diff Microscope**.
+  - **Same-CPU Precision + Speed Proof:** `polypp` CPU **FP64 (53-bit)** runs **1.05×–4.84× faster** than Yuksel CPU **FP32 (24-bit)** across all 5 scenes while achieving **0 holes & 0 banding** (vs. 25,594 holes on large-world CAD zoom and triple-root equator noise on Taubin's sextic heart).
+  - **GPU Throughput:** `polypp` CUDA FP32 (RTX 4060) hits **1.13 B rays/s** on `D = 4` tori (**12.1×–14.2×** vs. 8-thread CPU) and **1.06 B rays/s** on `D = 6` sextics (**40.6×** vs. 8-thread CPU).
+
 ### Head-to-Head Benchmark Whitepaper (`polypp` vs. MPSolve 3.2, Eigen 3.4, GSL 2.8, NumPy & NAG)
 
 - **[Read the Full Whitepaper (`benchmarks/WHITEPAPER.md`)](benchmarks/WHITEPAPER.md)**
@@ -55,6 +61,7 @@ Welcome to **`polypp-community`**, the open-source (MIT-licensed) hub for reprod
 | Path | Purpose |
 | :--- | :--- |
 | [`benchmarks/`](benchmarks/) | Head-to-head C++ & Python harnesses, whitepaper, raw JSON data, high-DPI figures, and executed Jupyter notebooks |
+| [`demos/raytrace_showcase/`](demos/raytrace_showcase/) | Native Win32 / X11 / CUDA analytical ray-tracing (`D=4`, `D=6`) & FP64 Precision Diff Microscope visual showcase |
 | [`tests/`](tests/) | Automated `pytest` verification suite auditing schemas, 80-digit oracle soundness, notebook execution, and public-SDK-only hygiene |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Guidelines for contributing new benchmarks, domain demos (SLAM, IK, CAD, DSP), or language integrations (Rust, Julia, MATLAB, PyTorch) |
 
