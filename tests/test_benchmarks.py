@@ -182,6 +182,8 @@ def test_benchmarks_use_public_sdk_only() -> None:
         list((BENCH_DIR / "cpp").rglob("*"))
         + list((BENCH_DIR / "python").rglob("*.py"))
         + list((BENCH_DIR / "adapters").rglob("*.py"))
+        + list((BENCH_DIR / "adapters").rglob("*.hpp"))
+        + list((BENCH_DIR / "adapters").rglob("*.cpp"))
         + [
             BENCH_DIR / "CMakeLists.txt",
             BENCH_DIR / "run_benchmarks.py",
@@ -220,7 +222,12 @@ def test_polybench_community_adapters(tmp_path: Path) -> None:
     import numpy as np
 
     sys.path.insert(0, str(BENCH_DIR))
-    from adapters.python.numpy_adapters import NumpyBatchedEigvalsAdapter, NumpyRootsLoopAdapter
+    from adapters.python.numpy_adapters import (
+        FerrariNumpyAdapter,
+        NumpyBatchedEigvalsAdapter,
+        NumpyRootsLoopAdapter,
+        ScipyCompanionAdapter,
+    )
 
     shard = tmp_path / "quad.pbench"
     pb.write_pbench_file(
@@ -235,10 +242,37 @@ def test_polybench_community_adapters(tmp_path: Path) -> None:
     )
     ds = pb.read_pbench_file(shard)
     runner = pb.Runner()
+    adapters = [NumpyBatchedEigvalsAdapter(), NumpyRootsLoopAdapter()]
+    try:
+        import scipy  # noqa: F401
+        adapters.append(ScipyCompanionAdapter())
+    except ImportError:
+        pass
     rep = runner.compare(
-        [NumpyBatchedEigvalsAdapter(), NumpyRootsLoopAdapter()],
+        adapters,
         [ds],
         mode="full",
         gate=pb.GatePolicy(max_bwd_err=1e-12, max_fwd_err=1e-12),
     )
     assert rep.all_passed
+
+    # Also verify vectorized Ferrari on well-conditioned degree-4 real quartic
+    # (x - 1)(x - 2)(x - 3)(x - 4) = x^4 - 10x^3 + 35x^2 - 50x + 24
+    q_shard = tmp_path / "quartic.pbench"
+    pb.write_pbench_file(
+        q_shard,
+        dataset_id="quartic_smoke",
+        meta={"summary": "Quartic smoke", "tags": ["smoke", "quartic"]},
+        coeffs_list=[[24.0, -50.0, 35.0, -10.0, 1.0]],
+        roots_dd_list=[
+            np.array([[1.0, 0.0, 0.0, 0.0], [2.0, 0.0, 0.0, 0.0], [3.0, 0.0, 0.0, 0.0], [4.0, 0.0, 0.0, 0.0]]),
+        ],
+    )
+    q_ds = pb.read_pbench_file(q_shard)
+    q_rep = runner.compare(
+        [FerrariNumpyAdapter()],
+        [q_ds],
+        mode="full",
+        gate=pb.GatePolicy(max_bwd_err=1e-10, max_fwd_err=1e-10),
+    )
+    assert q_rep.all_passed

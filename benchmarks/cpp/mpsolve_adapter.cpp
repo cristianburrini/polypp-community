@@ -28,7 +28,8 @@ void solve_mpsolve_real_one(const double* c_asc,
                             int n_threads,
                             std::vector<std::complex<double>>& out,
                             std::vector<double>* out_radii,
-                            bool exact_rational) {
+                            bool exact_rational,
+                            std::vector<std::uint8_t>* out_status) {
 #ifdef POLYPP_BENCH_HAS_MPSOLVE
     mps_context* ctx = mps_context_new();
     mps_monomial_poly* poly = mps_monomial_poly_new(ctx, deg);
@@ -64,12 +65,38 @@ void solve_mpsolve_real_one(const double* c_asc,
     out.assign(static_cast<std::size_t>(deg),
                std::complex<double>(std::numeric_limits<double>::quiet_NaN(), 0.0));
     if (out_radii) out_radii->assign(static_cast<std::size_t>(deg), std::numeric_limits<double>::infinity());
+    if (out_status) out_status->assign(static_cast<std::size_t>(deg), static_cast<std::uint8_t>(0));
     if (!mps_context_has_errors(ctx)) {
         mps_context_get_roots_d(ctx, &roots, &radii);
+        const int n_zero = mps_context_get_zero_roots(ctx);
+        const int n_approx = (deg > n_zero) ? (deg - n_zero) : 0;
         if (roots) {
             for (int k = 0; k < deg; ++k) {
-                out[static_cast<std::size_t>(k)] = std::complex<double>(cplx_Re(roots[k]), cplx_Im(roots[k]));
-                if (out_radii) (*out_radii)[static_cast<std::size_t>(k)] = radii ? radii[k] : 0.0;
+                const std::complex<double> zk(cplx_Re(roots[k]), cplx_Im(roots[k]));
+                out[static_cast<std::size_t>(k)] = zk;
+                if (out_radii) {
+                    double r = radii ? radii[k] : 0.0;
+                    // Account for IEEE-754 double conversion rounding of the root center
+                    double ulp_pad = std::abs(zk) * std::numeric_limits<double>::epsilon();
+                    (*out_radii)[static_cast<std::size_t>(k)] = r + ulp_pad;
+                }
+                if (out_status) {
+                    if (k >= n_approx) {
+                        (*out_status)[static_cast<std::size_t>(k)] = (n_zero > 1) ? 2 : 1;
+                    } else {
+                        const mps_root_status st = mps_context_get_root_status(ctx, k);
+                        if (st == MPS_ROOT_STATUS_ISOLATED || st == MPS_ROOT_STATUS_APPROXIMATED) {
+                            (*out_status)[static_cast<std::size_t>(k)] = 1;
+                        } else if (st == MPS_ROOT_STATUS_CLUSTERED ||
+                                   st == MPS_ROOT_STATUS_NEW_CLUSTERED ||
+                                   st == MPS_ROOT_STATUS_APPROXIMATED_IN_CLUSTER ||
+                                   st == MPS_ROOT_STATUS_MULTIPLE) {
+                            (*out_status)[static_cast<std::size_t>(k)] = 2;
+                        } else {
+                            (*out_status)[static_cast<std::size_t>(k)] = 0;
+                        }
+                    }
+                }
             }
         }
     }
@@ -85,6 +112,7 @@ void solve_mpsolve_real_one(const double* c_asc,
     (void)n_threads;
     out.clear();
     if (out_radii) out_radii->clear();
+    if (out_status) out_status->clear();
 #endif
 }
 
