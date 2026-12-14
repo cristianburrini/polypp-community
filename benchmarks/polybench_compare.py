@@ -18,7 +18,7 @@ import polybench as pb
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from adapters.python.numpy_adapters import NumpyBatchedEigvalsAdapter  # noqa: E402
-from adapters.python.polypp_py_adapter import PolyppBatchAdapter  # noqa: E402
+from adapters.python.polypp_py_adapter import PolyppBatchAdapter, PolyppRealOnlyAdapter  # noqa: E402
 
 
 DEFAULT_MANIFEST_URL = (
@@ -37,6 +37,8 @@ def main() -> int:
     ap.add_argument("--per-dataset", type=int, default=1000)
     ap.add_argument("--repeats", type=int, default=5)
     ap.add_argument("--include-certified", action="store_true")
+    ap.add_argument("--include-diagnosed", action="store_true")
+    ap.add_argument("--include-realonly", action="store_true")
     ap.add_argument("--report-json", default="benchmarks/results/polybench_pareto.json")
     ap.add_argument("--report-md", default="")
     args = ap.parse_args()
@@ -54,12 +56,16 @@ def main() -> int:
     ]
     if args.include_certified:
         adapters.insert(1, PolyppBatchAdapter(precision_bits=53, omp=True, certified=True))
+    if args.include_diagnosed:
+        adapters.insert(1, PolyppBatchAdapter(precision_bits=53, omp=True, diagnosed=True))
 
     runner = pb.Runner(
         evaluators=[
             pb.ForwardAccuracyEvaluator(),
             pb.BackwardStabilityEvaluator(),
+            pb.RealRootEvaluator(),
             pb.CertificationSoundnessEvaluator(),
+            pb.DiagnosticsCalibrationEvaluator(),
             pb.WarmStartEvaluator(),
             pb.PerformanceEvaluator(warmup=1, repeats=args.repeats),
         ]
@@ -71,6 +77,23 @@ def main() -> int:
         seed=args.seed,
         per_dataset=args.per_dataset,
     )
+    if args.include_realonly:
+        real_runner = pb.Runner(
+            evaluators=[
+                pb.RealRootEvaluator(),
+                pb.PerformanceEvaluator(warmup=1, repeats=args.repeats),
+            ]
+        )
+        real_rep = real_runner.run_solver(
+            PolyppRealOnlyAdapter(omp=True),
+            datasets=datasets,
+            mode=args.mode,
+            seed=args.seed,
+            per_dataset=args.per_dataset,
+            eval_mode=pb.EvalMode.REAL_ONLY,
+        )
+        report.solvers.append(real_rep)
+
     if args.report_json:
         report.write_json(args.report_json)
         print(f"Wrote JSON report: {args.report_json}")
