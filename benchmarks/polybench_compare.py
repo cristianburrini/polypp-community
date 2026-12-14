@@ -27,7 +27,7 @@ from adapters.python.polypp_py_adapter import PolyppBatchAdapter, PolyppRealOnly
 
 
 DEFAULT_MANIFEST_URL = (
-    "https://raw.githubusercontent.com/cristianburrini/polybench/v1.2.0/manifests/public_manifest.json"
+    "https://raw.githubusercontent.com/cristianburrini/polybench/v1.2.1/manifests/public_manifest.json"
 )
 
 
@@ -40,7 +40,9 @@ def main() -> int:
     ap.add_argument("--mode", choices=["full", "sample"], default="sample")
     ap.add_argument("--seed", type=lambda s: int(s, 0), default=0x20261214)
     ap.add_argument("--per-dataset", type=int, default=256)
-    ap.add_argument("--repeats", type=int, default=3)
+    ap.add_argument("--repeats", type=int, default=15)
+    ap.add_argument("--min-bench-ms", type=float, default=5000.0,
+                    help="Minimum sustained timed window in ms per dataset (default 5000 ms = 5s; use 30000 for 30s soak)")
     ap.add_argument("--include-certified", action="store_true")
     ap.add_argument("--include-diagnosed", action="store_true")
     ap.add_argument("--include-realonly", action="store_true")
@@ -95,7 +97,7 @@ def main() -> int:
             pb.CertificationSoundnessEvaluator(),
             pb.DiagnosticsCalibrationEvaluator(),
             pb.WarmStartEvaluator(),
-            pb.PerformanceEvaluator(warmup=1, repeats=args.repeats),
+            pb.PerformanceEvaluator(warmup=1, repeats=args.repeats, min_bench_ms=args.min_bench_ms),
         ]
     )
     report = runner.compare(
@@ -109,7 +111,7 @@ def main() -> int:
         real_runner = pb.Runner(
             evaluators=[
                 pb.RealRootEvaluator(),
-                pb.PerformanceEvaluator(warmup=1, repeats=args.repeats),
+                pb.PerformanceEvaluator(warmup=1, repeats=args.repeats, min_bench_ms=args.min_bench_ms),
             ]
         )
         real_rep = real_runner.run_solver(

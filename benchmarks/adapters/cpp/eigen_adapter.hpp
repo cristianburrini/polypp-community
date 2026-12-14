@@ -3,6 +3,7 @@
 //
 // polybench ISolverAdapter wrapping Eigen3 (Eigen::PolynomialSolver for real
 // polynomials and Eigen::ComplexEigenSolver companion matrix for complex polynomials).
+// Layout-neutral: all SoA->AoS packing and VectorXd allocation occur outside the timer in prepare().
 
 #pragma once
 
@@ -52,45 +53,65 @@ public:
         return m;
     }
 
+    void prepare(const polybench::MultiLaneRequest& req) override {
+        real_polys_.clear();
+        cmplx_polys_.clear();
+        if (req.degree > 0) {
+            const int D = req.degree;
+            const std::size_t N = req.num_polys;
+            if (req.is_complex) {
+                auto fv = req.flat_view<std::complex<double>>();
+                cmplx_polys_.resize(N, std::vector<std::complex<double>>(static_cast<std::size_t>(D) + 1));
+                for (std::size_t j = 0; j < N; ++j) {
+                    for (int k = 0; k <= D; ++k) {
+                        cmplx_polys_[j][static_cast<std::size_t>(k)] = fv.row(k)[j];
+                    }
+                }
+            } else {
+                auto fv = req.flat_view<double>();
+                real_polys_.resize(N, Eigen::VectorXd(D + 1));
+                for (std::size_t j = 0; j < N; ++j) {
+                    for (int k = 0; k <= D; ++k) {
+                        real_polys_[j][k] = fv.row(k)[j];
+                    }
+                }
+            }
+        }
+    }
+
     polybench::SolveStatus solve(const polybench::MultiLaneRequest& req,
                                  polybench::MultiLaneResponse& resp) override {
         const std::size_t N = req.num_polys;
         if (req.degree > 0) {
             const int D = req.degree;
             if (req.is_complex) {
-                auto fv = req.flat_view<std::complex<double>>();
-                auto solve_idx = [&](std::size_t j) {
-                    std::vector<std::complex<double>> c(static_cast<std::size_t>(D) + 1);
-                    for (int k = 0; k <= D; ++k) c[static_cast<std::size_t>(k)] = fv.row(k)[j];
-                    solve_cmplx_one(c.data(), D, resp.poly_roots(j));
-                };
 #if defined(POLYPP_BENCH_HAS_OMP) && defined(_OPENMP)
                 if (use_omp_) {
 #pragma omp parallel for schedule(dynamic, kMarketOmpChunk)
                     for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(N); ++j) {
-                        solve_idx(static_cast<std::size_t>(j));
+                        const auto idx = static_cast<std::size_t>(j);
+                        solve_cmplx_one(cmplx_polys_[idx].data(), D, resp.poly_roots(idx));
                     }
                     return polybench::SolveStatus::OK;
                 }
 #endif
-                for (std::size_t j = 0; j < N; ++j) solve_idx(j);
+                for (std::size_t j = 0; j < N; ++j) {
+                    solve_cmplx_one(cmplx_polys_[j].data(), D, resp.poly_roots(j));
+                }
             } else {
-                auto fv = req.flat_view<double>();
-                auto solve_idx = [&](std::size_t j) {
-                    Eigen::VectorXd c(D + 1);
-                    for (int k = 0; k <= D; ++k) c[k] = fv.row(k)[j];
-                    solve_real_one(c, D, resp.poly_roots(j));
-                };
 #if defined(POLYPP_BENCH_HAS_OMP) && defined(_OPENMP)
                 if (use_omp_) {
 #pragma omp parallel for schedule(dynamic, kMarketOmpChunk)
                     for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(N); ++j) {
-                        solve_idx(static_cast<std::size_t>(j));
+                        const auto idx = static_cast<std::size_t>(j);
+                        solve_real_one(real_polys_[idx], D, resp.poly_roots(idx));
                     }
                     return polybench::SolveStatus::OK;
                 }
 #endif
-                for (std::size_t j = 0; j < N; ++j) solve_idx(j);
+                for (std::size_t j = 0; j < N; ++j) {
+                    solve_real_one(real_polys_[j], D, resp.poly_roots(j));
+                }
             }
             return polybench::SolveStatus::OK;
         }
@@ -153,6 +174,8 @@ private:
     }
 
     bool use_omp_;
+    std::vector<Eigen::VectorXd> real_polys_;
+    std::vector<std::vector<std::complex<double>>> cmplx_polys_;
 };
 
 #endif // POLYPP_BENCH_HAS_EIGEN

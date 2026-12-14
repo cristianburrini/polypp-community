@@ -4,6 +4,10 @@
 // polybench ISolverAdapter wrapping Cem Yuksel's cyPolynomial.h (MIT License,
 // cemyuksel/cyCodeBase) — real-roots-only solver via recursive Rolle-theorem
 // derivative bracketing + Newton/bisection.
+//
+// Layout-neutral: all SoA->AoS packing and hang-guard screening occur outside
+// the timer in prepare(). Raw unnormalized coefficients are passed directly to
+// cy::PolynomialRoots<N, double> (matching Yuksel's documented API).
 
 #pragma once
 
@@ -31,6 +35,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <vector>
@@ -41,49 +46,32 @@ namespace polypp_market {
 
 namespace yuksel_detail {
 
-// cy::PolynomialRoots<N, double> uses an absolute xError tolerance and unbounded
-// exponential search in FindOpen; guard against non-finite/extreme coefficient
-// scales that cause overflow inside FindOpen's exponential bracket search.
-inline bool is_safe_scale(const double* c, int D) noexcept {
-    double lead = std::abs(c[D]);
+// cyPolynomial.h FindOpen() doubles delta *= 2 without checking std::isfinite(xr),
+// causing an infinite loop on extreme-scale polynomials like TOMS Table 1 Case 22
+// (max|c_k / c_D| ~ 1e307). Screen >1e290 in untimed prepare() only to avoid hangs.
+inline bool is_non_hanging_scale(const double* c, int D) noexcept {
+    const double lead = std::abs(c[D]);
     if (!std::isfinite(lead) || lead == 0.0) return false;
-    double max_ratio = 0.0;
     for (int k = 0; k < D; ++k) {
-        double ak = std::abs(c[k]);
-        if (!std::isfinite(ak)) return false;
-        double r = ak / lead;
-        if (r > max_ratio) max_ratio = r;
+        const double ak = std::abs(c[k]);
+        if (!std::isfinite(ak) || (ak / lead) > 1e290) return false;
     }
-    // Skip extreme scales (> 1e40) where unbounded FindOpen overflows double evaluation
-    return max_ratio <= 1e40;
-}
-
-template <int N>
-inline int solve_fixed(const double* c_asc, double* roots_out, double x_err) noexcept {
-    if (!is_safe_scale(c_asc, N)) return -1;
-    // Normalize by max|c| to avoid intermediate overflow while keeping identical roots
-    double c_norm[N + 1];
-    double scale = 0.0;
-    for (int k = 0; k <= N; ++k) scale = std::max(scale, std::abs(c_asc[k]));
-    if (scale == 0.0) return -1;
-    const double inv = 1.0 / scale;
-    for (int k = 0; k <= N; ++k) c_norm[k] = c_asc[k] * inv;
-    return cy::PolynomialRoots<N, double>(roots_out, c_norm, x_err);
+    return true;
 }
 
 inline int solve_dispatch(int D, const double* c_asc, double* roots_out, double x_err) noexcept {
     switch (D) {
-        case 1:  return solve_fixed<1>(c_asc, roots_out, x_err);
-        case 2:  return solve_fixed<2>(c_asc, roots_out, x_err);
-        case 3:  return solve_fixed<3>(c_asc, roots_out, x_err);
-        case 4:  return solve_fixed<4>(c_asc, roots_out, x_err);
-        case 5:  return solve_fixed<5>(c_asc, roots_out, x_err);
-        case 6:  return solve_fixed<6>(c_asc, roots_out, x_err);
-        case 8:  return solve_fixed<8>(c_asc, roots_out, x_err);
-        case 10: return solve_fixed<10>(c_asc, roots_out, x_err);
-        case 12: return solve_fixed<12>(c_asc, roots_out, x_err);
-        case 16: return solve_fixed<16>(c_asc, roots_out, x_err);
-        case 20: return solve_fixed<20>(c_asc, roots_out, x_err);
+        case 1:  return cy::PolynomialRoots<1, double>(roots_out, c_asc, x_err);
+        case 2:  return cy::PolynomialRoots<2, double>(roots_out, c_asc, x_err);
+        case 3:  return cy::PolynomialRoots<3, double>(roots_out, c_asc, x_err);
+        case 4:  return cy::PolynomialRoots<4, double>(roots_out, c_asc, x_err);
+        case 5:  return cy::PolynomialRoots<5, double>(roots_out, c_asc, x_err);
+        case 6:  return cy::PolynomialRoots<6, double>(roots_out, c_asc, x_err);
+        case 8:  return cy::PolynomialRoots<8, double>(roots_out, c_asc, x_err);
+        case 10: return cy::PolynomialRoots<10, double>(roots_out, c_asc, x_err);
+        case 12: return cy::PolynomialRoots<12, double>(roots_out, c_asc, x_err);
+        case 16: return cy::PolynomialRoots<16, double>(roots_out, c_asc, x_err);
+        case 20: return cy::PolynomialRoots<20, double>(roots_out, c_asc, x_err);
         default: return -2; // unsupported degree
     }
 }
@@ -122,6 +110,24 @@ public:
         return m;
     }
 
+    void prepare(const polybench::MultiLaneRequest& req) override {
+        aos_coeffs_.clear();
+        safe_mask_.clear();
+        if (req.is_complex || req.degree <= 0 || !yuksel_detail::degree_supported(req.degree)) return;
+
+        const int D = req.degree;
+        const std::size_t stride = static_cast<std::size_t>(D) + 1;
+        const std::size_t N = req.num_polys;
+        auto fv = req.flat_view<double>();
+        aos_coeffs_.resize(N * stride);
+        safe_mask_.resize(N, 0);
+        for (std::size_t j = 0; j < N; ++j) {
+            double* dst = &aos_coeffs_[j * stride];
+            for (int k = 0; k <= D; ++k) dst[k] = fv.row(k)[j];
+            safe_mask_[j] = yuksel_detail::is_non_hanging_scale(dst, D) ? 1 : 0;
+        }
+    }
+
     polybench::SolveStatus solve(const polybench::MultiLaneRequest& req,
                                  polybench::MultiLaneResponse& resp) override {
         if (req.is_complex || req.degree <= 0 || !yuksel_detail::degree_supported(req.degree)) {
@@ -129,25 +135,23 @@ public:
         }
         const int D = req.degree;
         const std::size_t Du = static_cast<std::size_t>(D);
+        const std::size_t stride = Du + 1;
         const std::size_t N = req.num_polys;
-        auto fv = req.flat_view<double>();
 
         resp.has_nreal = true;
         resp.nreal.assign(N, 0);
 
         auto solve_idx = [&](std::size_t j) {
-            double c[21] = {};
-            double r[20] = {};
-            for (int k = 0; k <= D; ++k) c[k] = fv.row(k)[j];
-            int nr = yuksel_detail::solve_dispatch(D, c, r, x_error_);
             auto* dst = resp.poly_roots(j);
-            if (nr < 0) {
+            if (!safe_mask_[j]) {
                 resp.nreal[j] = 0;
                 for (std::size_t k = 0; k < Du; ++k) {
                     dst[k] = {std::numeric_limits<double>::quiet_NaN(), 0.0};
                 }
                 return;
             }
+            double r[20] = {};
+            int nr = yuksel_detail::solve_dispatch(D, &aos_coeffs_[j * stride], r, x_error_);
             nr = std::clamp(nr, 0, D);
             resp.nreal[j] = nr;
             for (int k = 0; k < nr; ++k) dst[static_cast<std::size_t>(k)] = {r[k], 0.0};
@@ -171,6 +175,8 @@ private:
     bool use_omp_;
     double x_error_;
     std::string tag_;
+    std::vector<double> aos_coeffs_;
+    std::vector<std::uint8_t> safe_mask_;
 };
 
 #endif // POLYPP_BENCH_HAS_YUKSEL

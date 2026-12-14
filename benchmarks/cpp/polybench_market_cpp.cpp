@@ -37,7 +37,8 @@ int main(int argc, char** argv) {
     cfg.sampling.seed = 0x20261214ULL;
     cfg.sampling.per_dataset = 128;
     cfg.bench_warmup = 1;
-    cfg.bench_repeats = 3;
+    cfg.bench_repeats = 15;
+    cfg.min_bench_ms = 5000.0; // Default 5-second sustained timed window per dataset
     cfg.default_gate.max_non_finite = 0.0;
     cfg.default_gate.max_false_certifications = 0.0;
     cfg.default_gate.max_rouche_failures = 0.0;
@@ -58,6 +59,7 @@ int main(int argc, char** argv) {
         else if (arg == "--seed") cfg.sampling.seed = std::strtoull(need("--seed").c_str(), nullptr, 0);
         else if (arg == "--per-dataset") cfg.sampling.per_dataset = static_cast<std::size_t>(std::strtoull(need("--per-dataset").c_str(), nullptr, 10));
         else if (arg == "--repeats") cfg.bench_repeats = std::atoi(need("--repeats").c_str());
+        else if (arg == "--min-bench-ms") cfg.min_bench_ms = std::stod(need("--min-bench-ms"));
         else if (arg == "--no-mpsolve") include_mpsolve = false;
         else if (arg == "--no-omp") include_omp = false;
         else if (arg == "--report-json") report_json = need("--report-json");

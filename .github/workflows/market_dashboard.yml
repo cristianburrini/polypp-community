@@ -37,11 +37,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checkout pinned polybench MIT framework (v1.2.0)
+      - name: Checkout pinned polybench MIT framework (v1.2.1)
         uses: actions/checkout@v4
         with:
           repository: cristianburrini/polybench
-          ref: v1.2.0
+          ref: v1.2.1
           path: _polybench
 
       - name: Install C++ competitor libraries (Eigen3, GSL, MPSolve, GMP) and Python baselines (NumPy, SciPy)
@@ -115,6 +115,8 @@ jobs:
       - name: Build Public Market Comparison Dashboard (HTML + Markdown)
         run: |
           CPU_MODEL=$(grep -m1 "model name" /proc/cpuinfo | cut -d: -f2 | xargs || echo "github-hosted x86_64")
+          CPU_CORES=$(lscpu | awk -F: '/^Core\(s\) per socket:/ {gsub(/ /,"",$2); c=$2} /^Socket\(s\):/ {gsub(/ /,"",$2); s=$2} END {print (c && s) ? c*s : 0}')
+          CPU_THREADS=$(nproc || echo 0)
           HW_TIER="${{ inputs.hw_tier || 'provisional-market-hw' }}"
           /tmp/benchvenv/bin/python -m polybench.cli dashboard ingest \
             --report /tmp/market_cpp.json \
@@ -125,6 +127,11 @@ jobs:
             --entry-point "market-comparison" \
             --hw-tier "$HW_TIER" \
             --cpu-model "$CPU_MODEL" \
+            --cpu-cores "${CPU_CORES:-0}" \
+            --cpu-threads "${CPU_THREADS:-0}" \
+            --omp-threads "${CPU_THREADS:-0}" \
+            --omp-chunk 16 \
+            --notes "Layout- & allocation-neutral untimed prepare() across all C++ adapters; uniform kMarketOmpChunk=16; min_bench_ms=5000ms (15 repeats for P50/P90/P99); polypp converges to full FP64 precision while Yuksel is shown at both xError=1e-12 and default 6e-7." \
             --commit-sha "${POLYPP_RELEASE_TAG:-latest}" \
             --branch main
           /tmp/benchvenv/bin/python -m polybench.cli dashboard build \
