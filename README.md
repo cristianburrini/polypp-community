@@ -62,6 +62,7 @@ Welcome to **`polypp-community`**, the open-source (MIT-licensed) hub for reprod
 
 ## Related Repositories
 
+- **[`cristianburrini/polybench`](https://github.com/cristianburrini/polybench)** — Open-source (MIT) solver-neutral polynomial evaluation framework, 256-bit dual-oracle `.pbench` shards, symmetric Solver Registry (`adapters/`), and 1-click Google Colab troubleshooting notebooks.
 - **[`cristianburrini/polypp-releases`](https://github.com/cristianburrini/polypp-releases)** — Official prebuilt C11 Binary SDKs (`-omp` / `-noomp`), Python wheels, SHA-256 checksums, public `polypp_capi.h`, and SDK documentation.
 
 ## License

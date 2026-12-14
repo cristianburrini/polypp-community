@@ -27,7 +27,7 @@ from adapters.python.polypp_py_adapter import PolyppBatchAdapter, PolyppRealOnly
 
 
 DEFAULT_MANIFEST_URL = (
-    "https://raw.githubusercontent.com/cristianburrini/polybench/v1.2.1/manifests/public_manifest.json"
+    "https://raw.githubusercontent.com/cristianburrini/polybench/v1.4.1/manifests/public_manifest.json"
 )
 
 

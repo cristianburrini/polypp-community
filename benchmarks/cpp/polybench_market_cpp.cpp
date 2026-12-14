@@ -7,11 +7,11 @@
 
 #include <polybench/polybench.hpp>
 
-#include "../adapters/cpp/polypp_sdk_adapter.hpp"
-#include "../adapters/cpp/eigen_adapter.hpp"
-#include "../adapters/cpp/gsl_adapter.hpp"
-#include "../adapters/cpp/mpsolve_pb_adapter.hpp"
-#include "../adapters/cpp/yuksel_adapter.hpp"
+#include <polypp_sdk_adapter.hpp>
+#include <eigen_adapter.hpp>
+#include <gsl_adapter.hpp>
+#include <mpsolve_pb_adapter.hpp>
+#include <yuksel_adapter.hpp>
 
 #include <cstdint>
 #include <cstdlib>
@@ -118,12 +118,14 @@ int main(int argc, char** argv) {
             gcfg.default_gate.max_bwd_err = -1.0;
 
             std::vector<std::unique_ptr<ISolverAdapter>> fr_owned;
+#if !defined(POLYPP_SDK_NO_INTERVAL_API)
             fr_owned.push_back(std::make_unique<polypp_market::PolyppSdkFirstRootAdapter<float>>(false));
             fr_owned.push_back(std::make_unique<polypp_market::PolyppSdkFirstRootAdapter<double>>(false));
             if (include_omp) {
                 fr_owned.push_back(std::make_unique<polypp_market::PolyppSdkFirstRootAdapter<float>>(true));
                 fr_owned.push_back(std::make_unique<polypp_market::PolyppSdkFirstRootAdapter<double>>(true));
             }
+#endif
 #ifdef POLYPP_BENCH_HAS_YUKSEL
             fr_owned.push_back(std::make_unique<polypp_market::YukselFirstRootAdapter<float>>(false, cy::PolynomialDefaultError<float>(), "default"));
             fr_owned.push_back(std::make_unique<polypp_market::YukselFirstRootAdapter<double>>(false, cy::PolynomialDefaultError<double>(), "default"));
@@ -164,8 +166,10 @@ int main(int argc, char** argv) {
             icfg.default_gate.max_bwd_err = -1.0;
 
             std::vector<std::unique_ptr<ISolverAdapter>> iv_owned;
+#if !defined(POLYPP_SDK_NO_INTERVAL_API)
             iv_owned.push_back(std::make_unique<polypp_market::PolyppSdkIntervalAdapter<float>>(include_omp));
             iv_owned.push_back(std::make_unique<polypp_market::PolyppSdkIntervalAdapter<double>>(include_omp));
+#endif
 #ifdef POLYPP_BENCH_HAS_YUKSEL
             iv_owned.push_back(std::make_unique<polypp_market::YukselIntervalAdapter<float>>(include_omp, cy::PolynomialDefaultError<float>(), "default"));
             iv_owned.push_back(std::make_unique<polypp_market::YukselIntervalAdapter<double>>(include_omp, cy::PolynomialDefaultError<double>(), "default"));

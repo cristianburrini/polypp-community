@@ -37,11 +37,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checkout pinned polybench MIT framework (v1.3.0)
+      - name: Checkout pinned polybench MIT framework (v1.4.1)
         uses: actions/checkout@v4
         with:
           repository: cristianburrini/polybench
-          ref: v1.3.0
+          ref: v1.4.1
           path: _polybench
 
       - name: Install C++ competitor libraries (Eigen3, GSL, MPSolve, GMP) and Python baselines (NumPy, SciPy)
@@ -53,7 +53,7 @@ jobs:
           python3 -m venv /tmp/benchvenv
           /tmp/benchvenv/bin/pip install --upgrade pip
           /tmp/benchvenv/bin/pip install numpy scipy pytest nbformat
-          /tmp/benchvenv/bin/pip install -e _polybench/python
+          /tmp/benchvenv/bin/pip install -e _polybench
 
       - name: Download released polypp Binary SDK & Python wheel from cristianburrini/polypp-releases
         env:
@@ -70,7 +70,7 @@ jobs:
           tar -xzf _sdk_dl/*linux-x86_64-omp*.tar.gz -C _sdk --strip-components=1
           /tmp/benchvenv/bin/pip install _sdk_dl/*.whl
 
-      - name: Fetch and SHA-256 verify polybench datasets-v3 (40 shards)
+      - name: Fetch and SHA-256 verify polybench datasets-v5 (51 shards)
         run: |
           /tmp/benchvenv/bin/python -m polybench.cli fetch \
             --manifest _polybench/manifests/public_manifest.json \
