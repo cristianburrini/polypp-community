@@ -31,6 +31,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> filter_tags;
     bool include_mpsolve = true;
     bool include_omp = true;
+    bool graphics_mode = false;
 
     RunConfig cfg;
     cfg.sampling.mode = SamplingMode::STRATIFIED;
@@ -62,6 +63,7 @@ int main(int argc, char** argv) {
         else if (arg == "--min-bench-ms") cfg.min_bench_ms = std::stod(need("--min-bench-ms"));
         else if (arg == "--no-mpsolve") include_mpsolve = false;
         else if (arg == "--no-omp") include_omp = false;
+        else if (arg == "--graphics") graphics_mode = true;
         else if (arg == "--report-json") report_json = need("--report-json");
         else if (arg == "--report-md") report_md = need("--report-md");
         else if (arg == "--dataset") filter_ids.push_back(need("--dataset"));
@@ -95,6 +97,105 @@ int main(int argc, char** argv) {
     if (datasets.empty()) {
         std::cerr << "Error: no matching datasets loaded.\n";
         return 2;
+    }
+
+    if (graphics_mode) {
+        BenchmarkReport br;
+        br.seed = cfg.sampling.seed;
+        br.mode = (cfg.sampling.mode == SamplingMode::FULL) ? "full" : "sample";
+
+        // 1. First-Root [0, 1] Head-to-Head (FP32 & FP64, 1T & OMP): polypp vs Yuksel cy::PolynomialFirstRoot
+        {
+            Runner fr_runner;
+            fr_runner.clear_evaluators();
+            fr_runner.add_evaluator(std::make_shared<FirstRootEvaluator>());
+            fr_runner.add_evaluator(std::make_shared<PerformanceEvaluator>());
+            RunConfig gcfg = cfg;
+            gcfg.eval_mode = EvalMode::FIRST_ROOT;
+            gcfg.eval_options.interval_min = 0.0;
+            gcfg.eval_options.interval_max = 1.0;
+            gcfg.allow_coeff_downcast = true; // Allow FP32 comparison on R64 graphics shards (identical float cast for all)
+            gcfg.default_gate.max_bwd_err = -1.0;
+
+            std::vector<std::unique_ptr<ISolverAdapter>> fr_owned;
+            fr_owned.push_back(std::make_unique<polypp_market::PolyppSdkFirstRootAdapter<float>>(false));
+            fr_owned.push_back(std::make_unique<polypp_market::PolyppSdkFirstRootAdapter<double>>(false));
+            if (include_omp) {
+                fr_owned.push_back(std::make_unique<polypp_market::PolyppSdkFirstRootAdapter<float>>(true));
+                fr_owned.push_back(std::make_unique<polypp_market::PolyppSdkFirstRootAdapter<double>>(true));
+            }
+#ifdef POLYPP_BENCH_HAS_YUKSEL
+            fr_owned.push_back(std::make_unique<polypp_market::YukselFirstRootAdapter<float>>(false, cy::PolynomialDefaultError<float>(), "default"));
+            fr_owned.push_back(std::make_unique<polypp_market::YukselFirstRootAdapter<double>>(false, cy::PolynomialDefaultError<double>(), "default"));
+            fr_owned.push_back(std::make_unique<polypp_market::YukselFirstRootAdapter<double>>(false, 1e-12, "1e12"));
+            if (include_omp) {
+                fr_owned.push_back(std::make_unique<polypp_market::YukselFirstRootAdapter<float>>(true, cy::PolynomialDefaultError<float>(), "default"));
+                fr_owned.push_back(std::make_unique<polypp_market::YukselFirstRootAdapter<double>>(true, cy::PolynomialDefaultError<double>(), "default"));
+                fr_owned.push_back(std::make_unique<polypp_market::YukselFirstRootAdapter<double>>(true, 1e-12, "1e12"));
+            }
+#endif
+            for (auto& a : fr_owned) {
+                SolverReport rep = fr_runner.run_solver(*a, datasets, gcfg);
+                for (auto& dm : rep.datasets) {
+                    if (dm.skipped) continue;
+                    auto fm = dm.scalars.find("false_miss_well_cond_count");
+                    auto fh = dm.scalars.find("false_hit_well_cond_count");
+                    if ((fm != dm.scalars.end() && fm->second > 0.0) ||
+                        (fh != dm.scalars.end() && fh->second > 0.0)) {
+                        dm.passed = false;
+                        rep.passed = false;
+                    }
+                }
+                br.solvers.push_back(std::move(rep));
+            }
+        }
+
+        // 2. All-Interval-Roots [0, 1] Head-to-Head (FP32 & FP64, OMP): polypp vs Yuksel cy::PolynomialRoots(0, 1)
+        {
+            Runner iv_runner;
+            iv_runner.clear_evaluators();
+            iv_runner.add_evaluator(std::make_shared<IntervalRealRootEvaluator>());
+            iv_runner.add_evaluator(std::make_shared<PerformanceEvaluator>());
+            RunConfig icfg = cfg;
+            icfg.eval_mode = EvalMode::REAL_INTERVAL;
+            icfg.eval_options.interval_min = 0.0;
+            icfg.eval_options.interval_max = 1.0;
+            icfg.allow_coeff_downcast = true;
+            icfg.default_gate.max_bwd_err = -1.0;
+
+            std::vector<std::unique_ptr<ISolverAdapter>> iv_owned;
+            iv_owned.push_back(std::make_unique<polypp_market::PolyppSdkIntervalAdapter<float>>(include_omp));
+            iv_owned.push_back(std::make_unique<polypp_market::PolyppSdkIntervalAdapter<double>>(include_omp));
+#ifdef POLYPP_BENCH_HAS_YUKSEL
+            iv_owned.push_back(std::make_unique<polypp_market::YukselIntervalAdapter<float>>(include_omp, cy::PolynomialDefaultError<float>(), "default"));
+            iv_owned.push_back(std::make_unique<polypp_market::YukselIntervalAdapter<double>>(include_omp, cy::PolynomialDefaultError<double>(), "default"));
+            iv_owned.push_back(std::make_unique<polypp_market::YukselIntervalAdapter<double>>(include_omp, 1e-12, "1e12"));
+#endif
+            for (auto& a : iv_owned) {
+                SolverReport rep = iv_runner.run_solver(*a, datasets, icfg);
+                for (auto& dm : rep.datasets) {
+                    if (dm.skipped) continue;
+                    auto wc = dm.scalars.find("interval_nreal_well_cond_mismatches");
+                    if (wc != dm.scalars.end() && wc->second > 0.0) {
+                        dm.passed = false;
+                        rep.passed = false;
+                    }
+                }
+                br.solvers.push_back(std::move(rep));
+            }
+        }
+
+        std::cout << Reporter::to_markdown(br);
+        if (!report_json.empty()) {
+            Reporter::write_json_file(report_json, br);
+            std::cerr << "[market-cpp] Wrote Graphics JSON report: " << report_json << "\n";
+        }
+        if (!report_md.empty()) {
+            Reporter::write_markdown_file(report_md, br);
+            std::cerr << "[market-cpp] Wrote Graphics Markdown report: " << report_md << "\n";
+        }
+        polypp_set_active_isa(POLYPP_ISA_AUTO);
+        return 0;
     }
 
     // Build all C++ market comparison adapters (strictly released SDK + installed competitors)

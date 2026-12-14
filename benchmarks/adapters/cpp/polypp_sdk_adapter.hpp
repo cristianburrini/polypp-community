@@ -13,7 +13,9 @@
 #include <algorithm>
 #include <complex>
 #include <cstdint>
+#include <limits>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace polypp_market {
@@ -540,6 +542,177 @@ private:
     bool use_omp_;
     std::vector<double> real_roots_;
     std::vector<int> nreal_;
+};
+
+template <typename T>
+class PolyppSdkIntervalAdapter : public polybench::ISolverAdapter {
+public:
+    explicit PolyppSdkIntervalAdapter(bool use_omp = true) : use_omp_(use_omp) {}
+
+    polybench::SolverMetadata metadata() const override {
+        int maj = 0, min = 0, pat = 0;
+        polypp_get_version(&maj, &min, &pat);
+        int has_avx2 = 0, has_fma = 0, has_omp = 0, max_thr = 1, max_deg = 64;
+        polypp_get_capabilities(&has_avx2, &has_fma, &has_omp, &max_thr, &max_deg);
+        (void)has_avx2; (void)has_fma; (void)max_deg;
+        const char* isa_nm = polypp_isa_name(polypp_get_active_isa());
+
+        polybench::SolverMetadata m;
+        const std::string ptag = std::is_same_v<T, float> ? "f32" : "f64";
+        m.name = "polypp-interval-" + ptag + ((use_omp_ && has_omp) ? "-omp" : "-1t");
+        m.version = std::to_string(maj) + "." + std::to_string(min) + "." + std::to_string(pat);
+        m.isa = isa_nm ? isa_nm : "auto";
+        m.threads = (use_omp_ && has_omp) ? std::max(1, max_thr) : 1;
+        m.coeff_type = std::is_same_v<T, float> ? polybench::NumericType::FP32 : polybench::NumericType::FP64;
+        m.precision_bits = std::is_same_v<T, float> ? 24 : 53;
+        m.caps = polybench::CAP_REAL_ONLY | polybench::CAP_INTERVAL;
+        m.preferred_layout = polybench::LayoutPreference::SoA_Ascending;
+        return m;
+    }
+
+    void prepare(const polybench::MultiLaneRequest& req) override {
+        if (req.degree <= 0 || req.is_complex) return;
+        real_roots_.resize(static_cast<std::size_t>(req.degree) * req.num_polys);
+        nreal_.resize(req.num_polys);
+        const bool is_unit = (req.options.interval_min == 0.0 && req.options.interval_max == 1.0);
+        is_unit_ = is_unit;
+        if (!is_unit) {
+            tmin_.assign(req.num_polys, static_cast<T>(req.options.interval_min));
+            tmax_.assign(req.num_polys, static_cast<T>(req.options.interval_max));
+        }
+    }
+
+    polybench::SolveStatus solve(const polybench::MultiLaneRequest& req,
+                                 polybench::MultiLaneResponse& resp) override {
+        if (req.degree <= 0 || req.is_complex) return polybench::SolveStatus::UNSUPPORTED;
+        polypp_set_active_isa(POLYPP_ISA_AUTO);
+        auto fv = req.flat_view<T>();
+        polypp_options_t opts;
+        polypp_options_init(&opts);
+        opts.num_threads = use_omp_ ? 0 : 1;
+        opts.min_chunk = kMarketOmpChunk;
+        const polypp_options_t* opts_ptr = use_omp_ ? &opts : nullptr;
+        const T* tmin_p = is_unit_ ? nullptr : tmin_.data();
+        const T* tmax_p = is_unit_ ? nullptr : tmax_.data();
+
+        if constexpr (std::is_same_v<T, float>) {
+            polypp_solve_batch_interval_float(
+                req.degree, req.num_polys, fv.data, tmin_p, tmax_p,
+                real_roots_.data(), nreal_.data(), opts_ptr);
+        } else {
+            polypp_solve_batch_interval_double(
+                req.degree, req.num_polys, fv.data, tmin_p, tmax_p,
+                real_roots_.data(), nreal_.data(), opts_ptr);
+        }
+
+        resp.has_nreal = true;
+        resp.has_interval_roots = true;
+        resp.nreal = nreal_;
+        const std::size_t Du = static_cast<std::size_t>(req.degree);
+        const std::size_t N = req.num_polys;
+        for (std::size_t j = 0; j < N; ++j) {
+            auto* dst = resp.poly_roots(j);
+            const int nr = std::clamp(nreal_[j], 0, req.degree);
+            for (int r = 0; r < nr; ++r) {
+                dst[static_cast<std::size_t>(r)] = {static_cast<double>(real_roots_[static_cast<std::size_t>(r) * N + j]), 0.0};
+            }
+            for (std::size_t r = static_cast<std::size_t>(nr); r < Du; ++r) dst[r] = {0.0, 0.0};
+        }
+        return polybench::SolveStatus::OK;
+    }
+
+private:
+    bool use_omp_;
+    bool is_unit_ = true;
+    std::vector<T> real_roots_, tmin_, tmax_;
+    std::vector<int> nreal_;
+};
+
+template <typename T>
+class PolyppSdkFirstRootAdapter : public polybench::ISolverAdapter {
+public:
+    explicit PolyppSdkFirstRootAdapter(bool use_omp = true) : use_omp_(use_omp) {}
+
+    polybench::SolverMetadata metadata() const override {
+        int maj = 0, min = 0, pat = 0;
+        polypp_get_version(&maj, &min, &pat);
+        int has_avx2 = 0, has_fma = 0, has_omp = 0, max_thr = 1, max_deg = 64;
+        polypp_get_capabilities(&has_avx2, &has_fma, &has_omp, &max_thr, &max_deg);
+        (void)has_avx2; (void)has_fma; (void)max_deg;
+        const char* isa_nm = polypp_isa_name(polypp_get_active_isa());
+
+        polybench::SolverMetadata m;
+        const std::string ptag = std::is_same_v<T, float> ? "f32" : "f64";
+        m.name = "polypp-firstroot-" + ptag + ((use_omp_ && has_omp) ? "-omp" : "-1t");
+        m.version = std::to_string(maj) + "." + std::to_string(min) + "." + std::to_string(pat);
+        m.isa = isa_nm ? isa_nm : "auto";
+        m.threads = (use_omp_ && has_omp) ? std::max(1, max_thr) : 1;
+        m.coeff_type = std::is_same_v<T, float> ? polybench::NumericType::FP32 : polybench::NumericType::FP64;
+        m.precision_bits = std::is_same_v<T, float> ? 24 : 53;
+        m.caps = polybench::CAP_REAL_ONLY | polybench::CAP_INTERVAL | polybench::CAP_FIRST_ROOT;
+        m.preferred_layout = polybench::LayoutPreference::SoA_Ascending;
+        return m;
+    }
+
+    void prepare(const polybench::MultiLaneRequest& req) override {
+        if (req.degree <= 0 || req.is_complex) return;
+        first_root_.resize(req.num_polys);
+        const bool is_unit = (req.options.interval_min == 0.0 && req.options.interval_max == 1.0);
+        is_unit_ = is_unit;
+        if (!is_unit) {
+            tmin_.assign(req.num_polys, static_cast<T>(req.options.interval_min));
+            tmax_.assign(req.num_polys, static_cast<T>(req.options.interval_max));
+        }
+    }
+
+    polybench::SolveStatus solve(const polybench::MultiLaneRequest& req,
+                                 polybench::MultiLaneResponse& resp) override {
+        if (req.degree <= 0 || req.is_complex) return polybench::SolveStatus::UNSUPPORTED;
+        polypp_set_active_isa(POLYPP_ISA_AUTO);
+        auto fv = req.flat_view<T>();
+        polypp_options_t opts;
+        polypp_options_init(&opts);
+        opts.num_threads = use_omp_ ? 0 : 1;
+        opts.min_chunk = kMarketOmpChunk;
+        const polypp_options_t* opts_ptr = use_omp_ ? &opts : nullptr;
+        const T* tmin_p = is_unit_ ? nullptr : tmin_.data();
+        const T* tmax_p = is_unit_ ? nullptr : tmax_.data();
+
+        resp.has_first_root = true;
+        if constexpr (std::is_same_v<T, float>) {
+            polypp_solve_batch_first_root_float(
+                req.degree, req.num_polys, fv.data, tmin_p, tmax_p,
+                first_root_.data(), resp.hit_mask.data(), opts_ptr);
+            const std::size_t N = req.num_polys;
+#if defined(POLYPP_BENCH_HAS_OMP) && defined(_OPENMP)
+            if (use_omp_ && N >= 2048) {
+#pragma omp parallel for schedule(static)
+                for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(N); ++j) {
+                    const std::size_t jj = static_cast<std::size_t>(j);
+                    resp.first_root[jj] = resp.hit_mask[jj]
+                        ? static_cast<double>(first_root_[jj])
+                        : std::numeric_limits<double>::quiet_NaN();
+                }
+                return polybench::SolveStatus::OK;
+            }
+#endif
+            for (std::size_t j = 0; j < N; ++j) {
+                resp.first_root[j] = resp.hit_mask[j]
+                    ? static_cast<double>(first_root_[j])
+                    : std::numeric_limits<double>::quiet_NaN();
+            }
+        } else {
+            polypp_solve_batch_first_root_double(
+                req.degree, req.num_polys, fv.data, tmin_p, tmax_p,
+                resp.first_root.data(), resp.hit_mask.data(), opts_ptr);
+        }
+        return polybench::SolveStatus::OK;
+    }
+
+private:
+    bool use_omp_;
+    bool is_unit_ = true;
+    std::vector<T> first_root_, tmin_, tmax_;
 };
 
 } // namespace polypp_market

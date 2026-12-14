@@ -37,11 +37,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checkout pinned polybench MIT framework (v1.2.1)
+      - name: Checkout pinned polybench MIT framework (v1.3.0)
         uses: actions/checkout@v4
         with:
           repository: cristianburrini/polybench
-          ref: v1.2.1
+          ref: v1.3.0
           path: _polybench
 
       - name: Install C++ competitor libraries (Eigen3, GSL, MPSolve, GMP) and Python baselines (NumPy, SciPy)
