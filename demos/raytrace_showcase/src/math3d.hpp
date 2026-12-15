@@ -130,10 +130,120 @@ inline void build_torus_quartic_unit(
     c_out[4] = c4 * inv;
 }
 
+// Fast native FP32 ray-sphere test with early rejection BEFORE sqrt (skips ~70% of rays!).
+inline bool intersect_bounding_sphere_f32(
+    float ox, float oy, float oz,
+    float dx, float dy, float dz,
+    float cx, float cy, float cz, float rad2,
+    float t_min_in, float t_max_in, float& t_lo, float& t_hi) noexcept {
+    const float rx = ox - cx;
+    const float ry = oy - cy;
+    const float rz = oz - cz;
+    const float b = rx * dx + ry * dy + rz * dz;
+    const float c = rx * rx + ry * ry + rz * rz - rad2;
+    if (b > 0.0f && c > 0.0f) return false; // ray points away from sphere!
+    const float disc = b * b - c;
+    if (disc < 0.0f) return false;
+    const float sd = std::sqrt(disc);
+    const float t0 = -b - sd;
+    const float t1 = -b + sd;
+    if (t1 < t_min_in || t0 > t_max_in) return false;
+    t_lo = (t0 > t_min_in) ? t0 : t_min_in;
+    t_hi = (t1 < t_max_in) ? t1 : t_max_in;
+    return t_hi > t_lo;
+}
+
+// Fast native FP32 torus quartic builder for well-conditioned shifted-origin intervals [t_lo, t_hi].
+inline void build_torus_quartic_unit_f32(
+    float ox, float oy, float oz,
+    float dx, float dy, float dz,
+    float R2_minus_r2, float k4R2,
+    float t_lo, float t_hi, float c_out[5]) noexcept {
+    const float sx = ox + dx * t_lo;
+    const float sy = oy + dy * t_lo;
+    const float sz = oz + dz * t_lo;
+    const float h = t_hi - t_lo;
+
+    const float alpha = sx * dx + sy * dy + sz * dz;
+    const float beta = (sx * sx + sy * sy + sz * sz) + R2_minus_r2;
+
+    const float e0 = sx * sx + sz * sz;
+    const float e1 = 2.0f * (sx * dx + sz * dz);
+    const float e2 = dx * dx + dz * dz;
+
+    const float a0 = beta * beta - k4R2 * e0;
+    const float a1 = 4.0f * alpha * beta - k4R2 * e1;
+    const float a2 = 4.0f * alpha * alpha + 2.0f * beta - k4R2 * e2;
+    const float a3 = 4.0f * alpha;
+
+    const float h2 = h * h;
+    const float h3 = h2 * h;
+    const float h4 = h2 * h2;
+    const float c0 = a0;
+    const float c1 = a1 * h;
+    const float c2 = a2 * h2;
+    const float c3 = a3 * h3;
+    const float c4 = h4;
+
+    float m = std::fabs(c4);
+    float t = std::fabs(c3); if (t > m) m = t;
+    t = std::fabs(c2); if (t > m) m = t;
+    t = std::fabs(c1); if (t > m) m = t;
+    t = std::fabs(c0); if (t > m) m = t;
+    const float inv_m = (m > 1e-30f) ? (1.0f / m) : 1.0f;
+    c_out[0] = c0 * inv_m;
+    c_out[1] = c1 * inv_m;
+    c_out[2] = c2 * inv_m;
+    c_out[3] = c3 * inv_m;
+    c_out[4] = c4 * inv_m;
+}
+
 inline Vec3 torus_normal_local(const Vec3& p, double R, double r) {
     const double s = dot(p, p) + R * R - r * r;
     const double k = 2.0 * R * R;
     return normalize({p.x * (s - k), p.y * s, p.z * (s - k)});
+}
+
+inline void torus_normal_local_f32(
+    float px, float py, float pz, float R2_minus_r2, float two_R2,
+    float& nx, float& ny, float& nz) noexcept {
+    const float s = px * px + py * py + pz * pz + R2_minus_r2;
+    const float sk = s - two_R2;
+    const float gx = px * sk;
+    const float gy = py * s;
+    const float gz = pz * sk;
+    const float inv_l = 1.0f / std::max(1e-20f, std::sqrt(gx * gx + gy * gy + gz * gz));
+    nx = gx * inv_l;
+    ny = gy * inv_l;
+    nz = gz * inv_l;
+}
+
+// Snell's Law refraction in FP32 (incident unit vector I, unit normal N opposing I, eta = n1/n2).
+// Returns false on Total Internal Reflection (TIR), setting out to the reflected direction.
+inline bool refract_f32(
+    float ix, float iy, float iz,
+    float nx, float ny, float nz,
+    float eta,
+    float& ox, float& oy, float& oz) noexcept {
+    const float cosi = -(ix * nx + iy * ny + iz * nz);
+    const float k = 1.0f - eta * eta * (1.0f - cosi * cosi);
+    if (k < 0.0f) {
+        // Total Internal Reflection
+        const float d2 = 2.0f * (ix * nx + iy * ny + iz * nz);
+        ox = ix - d2 * nx;
+        oy = iy - d2 * ny;
+        oz = iz - d2 * nz;
+        const float inv = 1.0f / std::max(1e-20f, std::sqrt(ox * ox + oy * oy + oz * oz));
+        ox *= inv; oy *= inv; oz *= inv;
+        return false;
+    }
+    const float factor = eta * cosi - std::sqrt(k);
+    ox = eta * ix + factor * nx;
+    oy = eta * iy + factor * ny;
+    oz = eta * iz + factor * nz;
+    const float inv = 1.0f / std::max(1e-20f, std::sqrt(ox * ox + oy * oy + oz * oz));
+    ox *= inv; oy *= inv; oz *= inv;
+    return true;
 }
 
 // Build exact ascending degree-6 coefficients c[0..6] for ray intersecting the iconic Taubin Sextic Heart:

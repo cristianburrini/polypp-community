@@ -74,7 +74,33 @@ inline bool solver_is_available(SolverKind k) {
     }
 }
 
-inline const char* solver_name(SolverKind k) {
+inline bool solver_uses_soa(SolverKind k) {
+    return k == SolverKind::POLYPP_CPU_FP32 || k == SolverKind::POLYPP_CPU_FP64 ||
+           k == SolverKind::POLYPP_CUDA_FP32 || k == SolverKind::POLYPP_CUDA_FP64;
+}
+
+inline bool solver_uses_f64(SolverKind k) {
+    return k == SolverKind::POLYPP_CPU_FP64 || k == SolverKind::POLYPP_CUDA_FP64 ||
+           k == SolverKind::YUKSEL_CPU_FP64;
+}
+
+inline bool solver_is_cuda(SolverKind k) {
+    return k == SolverKind::POLYPP_CUDA_FP32 || k == SolverKind::POLYPP_CUDA_FP64;
+}
+
+inline const char* solver_name(SolverKind k, bool single_threaded = false) {
+    if (single_threaded) {
+        switch (k) {
+            case SolverKind::POLYPP_CPU_FP32:  return "polypp CPU FP32 (AVX2 1C)";
+            case SolverKind::POLYPP_CPU_FP64:  return "polypp CPU FP64 (AVX2 1C)";
+            case SolverKind::POLYPP_CUDA_FP32: return "polypp CUDA FP32 (RTX 4060)";
+            case SolverKind::POLYPP_CUDA_FP64: return "polypp CUDA FP64 (RTX 4060)";
+            case SolverKind::YUKSEL_CPU_FP32:  return "Yuksel cyPoly FP32 (1C)";
+            case SolverKind::YUKSEL_CPU_FP64:  return "Yuksel cyPoly FP64 (1C)";
+            case SolverKind::FERRARI_CPU_FP32: return "Classic Ferrari FP32 (1C)";
+            default: return "Unknown";
+        }
+    }
     switch (k) {
         case SolverKind::POLYPP_CPU_FP32:  return "polypp CPU FP32 (AVX2+FMA)";
         case SolverKind::POLYPP_CPU_FP64:  return "polypp CPU FP64 (AVX2+FMA)";
@@ -221,9 +247,10 @@ inline bool naive_bisect_first_root_01_f32(int D, const float* c, float& out_t) 
 // Reusable batch solver context (caches CUDA workspace & device buffers across frames)
 class ShowcaseSolverContext {
 public:
-    ShowcaseSolverContext() {
+    explicit ShowcaseSolverContext(bool single_threaded = false)
+        : single_threaded_(single_threaded) {
         polypp_options_init(&polypp_opts_);
-        polypp_opts_.num_threads = 0; // use all OpenMP threads
+        polypp_opts_.num_threads = single_threaded_ ? 1 : 0; // 1 = pure single-threaded AVX2 SIMD; 0 = all OMP threads
         polypp_opts_.min_chunk = 512;
 #if defined(SHOWCASE_HAS_CUDA)
         if (polypp_cuda_workspace_create(&cuda_ws_, 1024 * 1024) == POLYPP_OK) {
@@ -234,6 +261,13 @@ public:
         }
 #endif
     }
+
+    void set_single_threaded(bool st) {
+        single_threaded_ = st;
+        polypp_opts_.num_threads = single_threaded_ ? 1 : 0;
+    }
+
+    bool is_single_threaded() const { return single_threaded_; }
 
     ~ShowcaseSolverContext() {
 #if defined(SHOWCASE_HAS_CUDA)
@@ -271,9 +305,10 @@ public:
 
         if (kind == SolverKind::POLYPP_CPU_FP32) {
             scratch_f32_.resize(N);
+            const polypp_options_t* opts_ptr = single_threaded_ ? nullptr : &polypp_opts_;
             const auto t0 = std::chrono::steady_clock::now();
             polypp_solve_batch_first_root_float(
-                D, N, coeffs_soa_f32, nullptr, nullptr, scratch_f32_.data(), out_hit.data(), &polypp_opts_);
+                D, N, coeffs_soa_f32, nullptr, nullptr, scratch_f32_.data(), out_hit.data(), opts_ptr);
             const auto t1 = std::chrono::steady_clock::now();
             timing.wall_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
             timing.kernel_ms = timing.wall_ms;
@@ -282,9 +317,10 @@ public:
         }
 
         if (kind == SolverKind::POLYPP_CPU_FP64) {
+            const polypp_options_t* opts_ptr = single_threaded_ ? nullptr : &polypp_opts_;
             const auto t0 = std::chrono::steady_clock::now();
             polypp_solve_batch_first_root_double(
-                D, N, coeffs_soa_f64, nullptr, nullptr, out_t.data(), out_hit.data(), &polypp_opts_);
+                D, N, coeffs_soa_f64, nullptr, nullptr, out_t.data(), out_hit.data(), opts_ptr);
             const auto t1 = std::chrono::steady_clock::now();
             timing.wall_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
             timing.kernel_ms = timing.wall_ms;
@@ -296,17 +332,29 @@ public:
             scratch_f32_.resize(N);
             const int stride = D + 1;
             const auto t0 = std::chrono::steady_clock::now();
+            if (single_threaded_) {
+                for (std::size_t i = 0; i < N; ++i) {
+                    const float* c = coeffs_aos_f32 + i * static_cast<std::size_t>(stride);
+                    float r = 0.0f;
+                    bool ok = false;
+                    if (D == 4) ok = cy::PolynomialFirstRoot<4, float>(r, c, 0.0f, 1.0f, 1e-6f);
+                    else if (D == 6) ok = cy::PolynomialFirstRoot<6, float>(r, c, 0.0f, 1.0f, 1e-6f);
+                    scratch_f32_[i] = ok ? r : 0.0f;
+                    out_hit[i] = ok ? 1u : 0u;
+                }
+            } else {
 #if defined(SHOWCASE_HAS_OPENMP) && defined(_OPENMP)
 #pragma omp parallel for schedule(dynamic, 16)
 #endif
-            for (std::int64_t i = 0; i < static_cast<std::int64_t>(N); ++i) {
-                const float* c = coeffs_aos_f32 + static_cast<std::size_t>(i) * static_cast<std::size_t>(stride);
-                float r = 0.0f;
-                bool ok = false;
-                if (D == 4) ok = cy::PolynomialFirstRoot<4, float>(r, c, 0.0f, 1.0f, 1e-6f);
-                else if (D == 6) ok = cy::PolynomialFirstRoot<6, float>(r, c, 0.0f, 1.0f, 1e-6f);
-                scratch_f32_[static_cast<std::size_t>(i)] = ok ? r : 0.0f;
-                out_hit[static_cast<std::size_t>(i)] = ok ? 1u : 0u;
+                for (std::int64_t i = 0; i < static_cast<std::int64_t>(N); ++i) {
+                    const float* c = coeffs_aos_f32 + static_cast<std::size_t>(i) * static_cast<std::size_t>(stride);
+                    float r = 0.0f;
+                    bool ok = false;
+                    if (D == 4) ok = cy::PolynomialFirstRoot<4, float>(r, c, 0.0f, 1.0f, 1e-6f);
+                    else if (D == 6) ok = cy::PolynomialFirstRoot<6, float>(r, c, 0.0f, 1.0f, 1e-6f);
+                    scratch_f32_[static_cast<std::size_t>(i)] = ok ? r : 0.0f;
+                    out_hit[static_cast<std::size_t>(i)] = ok ? 1u : 0u;
+                }
             }
             const auto t1 = std::chrono::steady_clock::now();
             timing.wall_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -318,17 +366,29 @@ public:
         if (kind == SolverKind::YUKSEL_CPU_FP64) {
             const int stride = D + 1;
             const auto t0 = std::chrono::steady_clock::now();
+            if (single_threaded_) {
+                for (std::size_t i = 0; i < N; ++i) {
+                    const double* c = coeffs_aos_f64 + i * static_cast<std::size_t>(stride);
+                    double r = 0.0;
+                    bool ok = false;
+                    if (D == 4) ok = cy::PolynomialFirstRoot<4, double>(r, c, 0.0, 1.0, 1e-12);
+                    else if (D == 6) ok = cy::PolynomialFirstRoot<6, double>(r, c, 0.0, 1.0, 1e-12);
+                    out_t[i] = ok ? r : 0.0;
+                    out_hit[i] = ok ? 1u : 0u;
+                }
+            } else {
 #if defined(SHOWCASE_HAS_OPENMP) && defined(_OPENMP)
 #pragma omp parallel for schedule(dynamic, 16)
 #endif
-            for (std::int64_t i = 0; i < static_cast<std::int64_t>(N); ++i) {
-                const double* c = coeffs_aos_f64 + static_cast<std::size_t>(i) * static_cast<std::size_t>(stride);
-                double r = 0.0;
-                bool ok = false;
-                if (D == 4) ok = cy::PolynomialFirstRoot<4, double>(r, c, 0.0, 1.0, 1e-12);
-                else if (D == 6) ok = cy::PolynomialFirstRoot<6, double>(r, c, 0.0, 1.0, 1e-12);
-                out_t[static_cast<std::size_t>(i)] = ok ? r : 0.0;
-                out_hit[static_cast<std::size_t>(i)] = ok ? 1u : 0u;
+                for (std::int64_t i = 0; i < static_cast<std::int64_t>(N); ++i) {
+                    const double* c = coeffs_aos_f64 + static_cast<std::size_t>(i) * static_cast<std::size_t>(stride);
+                    double r = 0.0;
+                    bool ok = false;
+                    if (D == 4) ok = cy::PolynomialFirstRoot<4, double>(r, c, 0.0, 1.0, 1e-12);
+                    else if (D == 6) ok = cy::PolynomialFirstRoot<6, double>(r, c, 0.0, 1.0, 1e-12);
+                    out_t[static_cast<std::size_t>(i)] = ok ? r : 0.0;
+                    out_hit[static_cast<std::size_t>(i)] = ok ? 1u : 0u;
+                }
             }
             const auto t1 = std::chrono::steady_clock::now();
             timing.wall_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -341,16 +401,27 @@ public:
             scratch_f32_.resize(N);
             const int stride = D + 1;
             const auto t0 = std::chrono::steady_clock::now();
+            if (single_threaded_) {
+                for (std::size_t i = 0; i < N; ++i) {
+                    const float* c = coeffs_aos_f32 + i * static_cast<std::size_t>(stride);
+                    float r = 0.0f;
+                    const bool ok = (D == 4) ? ferrari_first_root_01_f32(c, r)
+                                             : naive_bisect_first_root_01_f32(D, c, r);
+                    scratch_f32_[i] = ok ? r : 0.0f;
+                    out_hit[i] = ok ? 1u : 0u;
+                }
+            } else {
 #if defined(SHOWCASE_HAS_OPENMP) && defined(_OPENMP)
 #pragma omp parallel for schedule(static)
 #endif
-            for (std::int64_t i = 0; i < static_cast<std::int64_t>(N); ++i) {
-                const float* c = coeffs_aos_f32 + static_cast<std::size_t>(i) * static_cast<std::size_t>(stride);
-                float r = 0.0f;
-                const bool ok = (D == 4) ? ferrari_first_root_01_f32(c, r)
-                                         : naive_bisect_first_root_01_f32(D, c, r);
-                scratch_f32_[static_cast<std::size_t>(i)] = ok ? r : 0.0f;
-                out_hit[static_cast<std::size_t>(i)] = ok ? 1u : 0u;
+                for (std::int64_t i = 0; i < static_cast<std::int64_t>(N); ++i) {
+                    const float* c = coeffs_aos_f32 + static_cast<std::size_t>(i) * static_cast<std::size_t>(stride);
+                    float r = 0.0f;
+                    const bool ok = (D == 4) ? ferrari_first_root_01_f32(c, r)
+                                             : naive_bisect_first_root_01_f32(D, c, r);
+                    scratch_f32_[static_cast<std::size_t>(i)] = ok ? r : 0.0f;
+                    out_hit[static_cast<std::size_t>(i)] = ok ? 1u : 0u;
+                }
             }
             const auto t1 = std::chrono::steady_clock::now();
             timing.wall_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -411,6 +482,7 @@ public:
     }
 
 private:
+    bool single_threaded_ = false;
     polypp_options_t polypp_opts_{};
     std::vector<float> scratch_f32_;
 

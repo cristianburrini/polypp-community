@@ -32,6 +32,7 @@ if(NOT POLYPP_INCLUDE_DIR OR NOT POLYPP_LIBRARY)
 endif()
 
 find_package(OpenMP COMPONENTS CXX QUIET)
+find_package(Threads REQUIRED)
 
 add_executable(polypp_raytrace_showcase
     src/main.cpp
@@ -41,7 +42,7 @@ target_include_directories(polypp_raytrace_showcase PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${POLYPP_INCLUDE_DIR}"
 )
-target_link_libraries(polypp_raytrace_showcase PRIVATE "${POLYPP_LIBRARY}")
+target_link_libraries(polypp_raytrace_showcase PRIVATE "${POLYPP_LIBRARY}" Threads::Threads)
 
 if(OpenMP_CXX_FOUND)
     target_link_libraries(polypp_raytrace_showcase PRIVATE OpenMP::OpenMP_CXX)
@@ -78,7 +79,7 @@ endif()
 
 if(SHOWCASE_ENABLE_GUI)
     if(WIN32)
-        target_link_libraries(polypp_raytrace_showcase PRIVATE user32 gdi32)
+        target_link_libraries(polypp_raytrace_showcase PRIVATE user32 gdi32 winmm)
         target_compile_definitions(polypp_raytrace_showcase PRIVATE SHOWCASE_GUI_WIN32=1)
     else()
         find_package(X11 QUIET)
@@ -94,7 +95,7 @@ if(SHOWCASE_ENABLE_GUI)
 endif()
 
 if(MSVC)
-    target_compile_options(polypp_raytrace_showcase PRIVATE /O2 /W4 /utf-8 /wd4100 /wd4244 /wd4305)
+    target_compile_options(polypp_raytrace_showcase PRIVATE /O2 /arch:AVX2 /W4 /utf-8 /wd4100 /wd4244 /wd4305)
 else()
     target_compile_options(polypp_raytrace_showcase PRIVATE -O3 -Wall -Wextra -Wno-unused-parameter)
     get_filename_component(POLYPP_LIB_DIR "${POLYPP_LIBRARY}" DIRECTORY)

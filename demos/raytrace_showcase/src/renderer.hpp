@@ -19,7 +19,7 @@
 namespace showcase {
 
 enum class ScenePreset {
-    SPEED_GALLERY = 0,   // [1] 16 reflective tori + shadows & reflections (D=4 speed showcase)
+    SPEED_GALLERY = 0,   // [1] Kinetic 3-ring Gyroscope + 16 chrome tori (D=4 speed & reflections)
     GRAZING_RIM = 1,     // [2] Ultra-thin chrome tori macro silhouette (D=4 grazing tangent precision)
     DEEP_SPACE_CAD = 2,  // [3] Telephoto torus at d=22 unshifted world coords (D=4 dynamic range)
     SEXTIC_STAR = 3,     // [4] Smooth degree-6 octahedral star sculpture (D=6 speed + silhouette)
@@ -27,9 +27,24 @@ enum class ScenePreset {
     COUNT
 };
 
+enum class PaceMode {
+    AUTO_80_PCT = 0, // Auto-adjust Target FPS so slower pinned core sits smoothly around ~80% CPU
+    FIXED_FPS = 1,   // User-selected fixed Target FPS ([Up]/[Down] arrows: 15..120 FPS)
+    UNCAPPED = 2,    // Both pinned cores run uncapped -> immediate visual fluidity race!
+};
+
+inline const char* pace_mode_name(PaceMode m) {
+    switch (m) {
+        case PaceMode::AUTO_80_PCT: return "AUTO-80%";
+        case PaceMode::FIXED_FPS:   return "FIXED FPS";
+        case PaceMode::UNCAPPED:    return "UNCAPPED";
+        default: return "AUTO-80%";
+    }
+}
+
 inline const char* preset_name(ScenePreset p) {
     switch (p) {
-        case ScenePreset::SPEED_GALLERY:  return "1: SPEED GALLERY (16 TORI D=4 + REFLECTIONS)";
+        case ScenePreset::SPEED_GALLERY:  return "1: CRYSTAL GLASS GYROSCOPE + CHROME STUDIO (D=4)";
         case ScenePreset::GRAZING_RIM:    return "2: PRECISION - GRAZING RIM SILHOUETTE (D=4)";
         case ScenePreset::DEEP_SPACE_CAD: return "3: PRECISION - LARGE-WORLD CAD ZOOM D=22 (D=4)";
         case ScenePreset::SEXTIC_STAR:    return "4: HIGH-DEGREE - SEXTIC STAR SCULPTURE (D=6)";
@@ -66,6 +81,8 @@ struct SceneObject {
     Vec3 albedo = {0.85, 0.72, 0.35};
     double reflectivity = 0.45;
     bool shift_origin = true;
+    bool is_glass = false;
+    double ior = 1.52;
 };
 
 struct Camera {
@@ -80,6 +97,13 @@ struct SolverFrameMetrics {
     double solver_wall_ms = 0.0;
     double solver_kernel_ms = 0.0;
     double total_frame_ms = 0.0;
+    double prim_build_ms = 0.0;
+    double sec_build_ms = 0.0;
+    double shade_ms = 0.0;
+    // Live async worker telemetry (used in interactive pinned-core mode)
+    double actual_fps = 0.0;
+    double thread_cpu_pct = 0.0;
+    int pinned_core = -1;
     // Precision metrics vs FP64 oracle (populated when diff_mode is active)
     std::size_t false_miss_pixels = 0;
     std::size_t false_hit_pixels = 0;
@@ -117,717 +141,1167 @@ struct ShowcaseConfig {
     bool stage_heatmap = false;     // [H] visualize candidate ray density / hit complexity
     bool paused = false;
     bool enable_reflections = true;
-    int workload_mult = 1;          // [+/-] multiply ray-batch passes for FPS stress demo
+    bool enable_glass = true;       // [G] toggle true Snell's-Law crystal glass refraction
+    int workload_mult = 1;          // [+/-] multiply reflection/polynomial workload (1..4)
+    PaceMode pace_mode = PaceMode::AUTO_80_PCT;
+    double target_fps = 30.0;       // Active target FPS (auto-tuned in AUTO_80_PCT, manual in FIXED_FPS)
+    double manual_target_fps = 30.0;
     double cam_yaw = 0.0;
     double cam_pitch = 0.0;
     double anim_time = 0.0;
 };
 
-class ShowcaseRenderer {
-public:
-    void build_scene(const ShowcaseConfig& cfg, std::vector<SceneObject>& objs, Camera& cam, int& out_degree) const {
-        objs.clear();
-        const double t = cfg.anim_time;
+// Fast inline integer power helpers (eliminates millions of slow std::pow calls per frame!)
+inline double fast_pow4(double x) noexcept {
+    const double x2 = x * x;
+    return x2 * x2;
+}
+inline double fast_pow64(double x) noexcept {
+    double v = x * x; // 2
+    v *= v;           // 4
+    v *= v;           // 8
+    v *= v;           // 16
+    v *= v;           // 32
+    v *= v;           // 64
+    return v;
+}
 
-        if (cfg.preset == ScenePreset::SPEED_GALLERY) {
-            out_degree = 4;
-            cam.pos = {0.0, 2.9, 9.2};
-            cam.target = {0.0, 0.2, 0.0};
-            cam.fov_deg = 45.0;
+// Precomputed 4096-entry ACES filmic tonemap + sRGB gamma 2.2 LUT (0..6.0 linear HDR -> 0..255 sRGB)
+struct FilmicTonemapLut {
+    static constexpr int kSize = 4096;
+    static constexpr double kMaxLin = 6.0;
+    std::array<std::uint8_t, kSize> lut{};
 
-            const Vec3 palette[4] = {
-                {0.92, 0.72, 0.28}, // gold
-                {0.25, 0.75, 0.95}, // cyan chrome
-                {0.90, 0.30, 0.42}, // anodized crimson
-                {0.78, 0.84, 0.92}, // brushed silver
-            };
-            // Left-right symmetric 4x4 grid of 16 analytical tori -> apples-to-apples split-screen!
-            for (int row = 0; row < 4; ++row) {
-                for (int col = 0; col < 4; ++col) {
-                    const int sym_col = (col < 2) ? col : (3 - col);
-                    const double x = (static_cast<double>(col) - 1.5) * 2.15;
-                    const double z = (static_cast<double>(row) - 1.5) * 2.15;
-                    const double y = 0.35 + 0.35 * std::sin(t * 1.1 + row * 0.9 + sym_col * 0.7);
-                    SceneObject o;
-                    o.degree = 4;
-                    o.shape = SurfaceShape::TORUS;
-                    o.center = {x, y, z};
-                    const double ax = 0.65 + 0.45 * std::sin(t * 0.7 + row + sym_col);
-                    const double ay = (col < 2 ? 1.0 : -1.0) * (t * 0.6 + sym_col * 0.55);
-                    const double az = (col < 2 ? 1.0 : -1.0) * 0.35 * std::cos(t * 0.8 + row * 1.2);
-                    o.rot = Mat3::from_euler_xyz(ax, ay, az);
-                    o.R = 0.74;
-                    o.r = 0.22;
-                    o.bound_radius = o.R + o.r + 1e-4;
-                    o.albedo = palette[(row + sym_col) & 3];
-                    o.reflectivity = 0.52;
-                    o.shift_origin = true;
-                    objs.push_back(o);
-                }
-            }
-        } else if (cfg.preset == ScenePreset::GRAZING_RIM) {
-            out_degree = 4;
-            // Macro grazing-angle view of ultra-thin chrome rings: thousands of near-double roots!
-            cam.pos = {0.0, 0.14, 3.35};
-            cam.target = {0.0, 0.0, 0.0};
-            cam.fov_deg = 28.0;
-
-            const double radii_R[3] = {1.15, 0.82, 0.50};
-            const double radii_r[3] = {0.042, 0.036, 0.030};
-            const Vec3 cols[3] = {
-                {0.82, 0.88, 0.96},
-                {0.96, 0.72, 0.24},
-                {0.22, 0.80, 0.96},
-            };
-            for (int i = 0; i < 3; ++i) {
-                SceneObject o;
-                o.degree = 4;
-                o.shape = SurfaceShape::TORUS;
-                o.center = {0.0, 0.0, 0.0};
-                o.rot = Mat3::from_euler_xyz(
-                    0.18 + 0.14 * std::sin(t * 0.5 + i * 1.1),
-                    t * 0.35 + i * 0.8,
-                    0.12 * std::cos(t * 0.4 + i));
-                o.R = radii_R[i];
-                o.r = radii_r[i];
-                o.bound_radius = o.R + o.r + 1e-4;
-                o.albedo = cols[i];
-                o.reflectivity = 0.65;
-                o.shift_origin = true;
-                objs.push_back(o);
-            }
-        } else if (cfg.preset == ScenePreset::DEEP_SPACE_CAD) {
-            out_degree = 4;
-            // Telephoto CAD / aerospace stress: torus at distance d=22 in unshifted world coords!
-            // At d=22, FP32 still retains signal (d^4 ~ 2.3e5), exposing solver conditioning differences!
-            const double dist = 22.0;
-            cam.pos = {0.0, 1.4, dist};
-            cam.target = {0.0, 0.0, 0.0};
-            cam.fov_deg = 8.4;
-
-            SceneObject o1;
-            o1.degree = 4;
-            o1.shape = SurfaceShape::TORUS;
-            o1.center = {-0.88, 0.0, 0.0};
-            o1.rot = Mat3::from_euler_xyz(0.75 + 0.2 * std::sin(t * 0.6), t * 0.45, 0.25);
-            o1.R = 0.78;
-            o1.r = 0.22;
-            o1.bound_radius = o1.R + o1.r + 1e-4;
-            o1.albedo = {0.92, 0.72, 0.25};
-            o1.reflectivity = 0.58;
-            o1.shift_origin = false; // Unshifted world coordinates -> high quartic dynamic range!
-            objs.push_back(o1);
-
-            SceneObject o2 = o1;
-            o2.center = {0.88, 0.0, 0.0};
-            o2.rot = Mat3::from_euler_xyz(0.75 + 0.2 * std::sin(t * 0.6), -t * 0.45, -0.25);
-            o2.albedo = {0.22, 0.74, 0.96};
-            objs.push_back(o2);
-        } else if (cfg.preset == ScenePreset::SEXTIC_STAR) {
-            out_degree = 6;
-            // 6 smooth Degree-6 Octahedral Star sculptures (simple roots, zero degenerate equator!)
-            cam.pos = {0.0, 1.85, 6.4};
-            cam.target = {0.0, 0.0, 0.0};
-            cam.fov_deg = 40.0;
-
-            const Vec3 cols[3] = {
-                {0.94, 0.70, 0.22},
-                {0.20, 0.76, 0.95},
-                {0.90, 0.22, 0.36},
-            };
-            for (int r = 0; r < 2; ++r) {
-                for (int c = 0; c < 4; ++c) {
-                    const int sc = (c < 2) ? c : (3 - c);
-                    SceneObject s;
-                    s.degree = 6;
-                    s.shape = SurfaceShape::SEXTIC_STAR;
-                    s.center = {(static_cast<double>(c) - 1.5) * 1.95, 0.05 + 0.25 * std::sin(t + r + sc), (static_cast<double>(r) - 0.5) * 2.3};
-                    s.rot = Mat3::from_euler_xyz(0.45 + t * 0.5, (c < 2 ? 1.0 : -1.0) * (0.3 + t * 0.6 + sc * 0.5), 0.2);
-                    s.R = 1.0;
-                    s.r = 0.0;
-                    s.bound_radius = 1.12;
-                    s.albedo = cols[(r + sc) % 3];
-                    s.reflectivity = 0.58;
-                    s.shift_origin = true;
-                    objs.push_back(s);
-                }
-            }
-        } else {
-            out_degree = 6;
-            // Iconic Degree-6 Taubin Algebraic Heart sculptures (triple-root equator FP32 vs FP64 showcase!)
-            cam.pos = {0.0, 0.35, 5.1};
-            cam.target = {0.0, 0.05, 0.0};
-            cam.fov_deg = 36.0;
-
-            SceneObject h1;
-            h1.degree = 6;
-            h1.shape = SurfaceShape::TAUBIN_HEART;
-            h1.center = {-1.15, 0.15, 0.0};
-            h1.rot = Mat3::from_euler_xyz(-1.57079632679 + 0.12 * std::sin(t * 0.7), 0.25 + t * 0.55, 0.0);
-            h1.R = 1.0;
-            h1.r = 0.0;
-            h1.bound_radius = 1.38;
-            h1.albedo = {0.88, 0.10, 0.22}; // deep ruby glass
-            h1.reflectivity = 0.55;
-            h1.shift_origin = true;
-            objs.push_back(h1);
-
-            SceneObject h2 = h1;
-            h2.center = {1.15, 0.15, 0.0};
-            h2.rot = Mat3::from_euler_xyz(-1.57079632679 + 0.12 * std::sin(t * 0.7), -0.25 - t * 0.55, 0.0);
-            h2.albedo = {0.94, 0.68, 0.18}; // liquid gold
-            objs.push_back(h2);
-        }
-
-        // Apply interactive mouse orbit yaw/pitch around cam.target
-        if (std::fabs(cfg.cam_yaw) > 1e-6 || std::fabs(cfg.cam_pitch) > 1e-6) {
-            const Vec3 off = cam.pos - cam.target;
-            const double rad = length(off);
-            const double base_yaw = std::atan2(off.x, off.z);
-            const double base_pitch = std::asin(std::max(-0.99, std::min(0.99, off.y / std::max(1e-9, rad))));
-            const double yaw = base_yaw + cfg.cam_yaw;
-            const double pitch = std::max(-1.35, std::min(1.35, base_pitch + cfg.cam_pitch));
-            cam.pos = cam.target + Vec3{
-                rad * std::cos(pitch) * std::sin(yaw),
-                rad * std::sin(pitch),
-                rad * std::cos(pitch) * std::cos(yaw),
-            };
+    FilmicTonemapLut() {
+        for (int i = 0; i < kSize; ++i) {
+            const double x = (static_cast<double>(i) / static_cast<double>(kSize - 1)) * kMaxLin;
+            const double v = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+            const double g = std::pow(clamp01(v), 1.0 / 2.2);
+            lut[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(g * 255.0 + 0.5);
         }
     }
 
-    RenderResult render_frame(
+    inline std::uint8_t map(double x) const noexcept {
+        if (x <= 0.0) return 0u;
+        if (x >= kMaxLin) return lut[kSize - 1];
+        const int idx = static_cast<int>(x * (static_cast<double>(kSize - 1) / kMaxLin) + 0.5);
+        return lut[static_cast<std::size_t>(idx)];
+    }
+
+    inline std::uint32_t pack_hdr_bgra(const Vec3& col) const noexcept {
+        return pack_bgra(map(col.x), map(col.y), map(col.z));
+    }
+};
+
+inline const FilmicTonemapLut& global_tonemap_lut() {
+    static const FilmicTonemapLut instance;
+    return instance;
+}
+
+inline void build_scene_objects(const ShowcaseConfig& cfg, std::vector<SceneObject>& objs, Camera& cam, int& out_degree) {
+    objs.clear();
+    const double t = cfg.anim_time;
+
+    if (cfg.preset == ScenePreset::SPEED_GALLERY) {
+        out_degree = 4;
+        cam.pos = {0.0, 2.35, 8.2};
+        cam.target = {0.0, 0.35, 0.0};
+        cam.fov_deg = 42.0;
+
+        // 1) Hero centerpiece: 3-ring counter-rotating nested CRYSTAL GLASS kinetic gyroscope!
+        // Snell's-law refraction + internal exit quartics + Fresnel reflections multiply polynomials per pixel.
+        const double gyro_R[3] = {1.46, 1.08, 0.70};
+        const double gyro_r[3] = {0.155, 0.135, 0.115};
+        const Vec3 gyro_col[3] = {
+            {0.98, 0.88, 0.60}, // champagne diamond crystal
+            {0.50, 0.92, 1.00}, // sapphire cyan crystal
+            {1.00, 0.56, 0.70}, // rose ruby crystal
+        };
+        for (int g = 0; g < 3; ++g) {
+            SceneObject o;
+            o.degree = 4;
+            o.shape = SurfaceShape::TORUS;
+            o.center = {0.0, 0.58, 0.15};
+            o.rot = Mat3::from_euler_xyz(
+                t * (0.85 + 0.35 * g) + g * 1.05,
+                t * (g % 2 == 0 ? 1.05 : -1.25) + g * 0.7,
+                0.45 * std::sin(t * 0.7 + g * 1.2));
+            o.R = gyro_R[g];
+            o.r = gyro_r[g];
+            o.bound_radius = o.R + o.r + 1e-4;
+            o.albedo = gyro_col[g];
+            o.reflectivity = 0.80;
+            o.shift_origin = true;
+            o.is_glass = cfg.enable_glass;
+            o.ior = 1.52;
+            objs.push_back(o);
+        }
+
+        // 2) 4 large symmetric flanking studio tori (zero overlap! 2 crystal front wings + 2 chrome back wings)
+        struct WingSpec { double x, y, z, R, r; Vec3 col; bool glass; };
+        const WingSpec wings[4] = {
+            {-2.75, 0.22,  1.25, 0.88, 0.25, {0.86, 0.90, 0.98}, true},  // front-left crystal diamond
+            { 2.75, 0.22,  1.25, 0.88, 0.25, {0.86, 0.90, 0.98}, true},  // front-right crystal diamond
+            {-2.45, 0.52, -1.75, 0.95, 0.27, {0.92, 0.32, 0.44}, false}, // rear-left anodized ruby chrome
+            { 2.45, 0.52, -1.75, 0.95, 0.27, {0.24, 0.78, 0.96}, false}, // rear-right cyan chrome
+        };
+        for (int i = 0; i < 4; ++i) {
+            const auto& w = wings[i];
+            const double side = (w.x < 0.0) ? 1.0 : -1.0;
+            const int pair = i / 2;
+            SceneObject o;
+            o.degree = 4;
+            o.shape = SurfaceShape::TORUS;
+            o.center = {w.x, w.y + 0.26 * std::sin(t * 1.1 + pair * 1.4), w.z};
+            o.rot = Mat3::from_euler_xyz(
+                0.72 + 0.40 * std::sin(t * 0.75 + pair * 1.3),
+                side * (t * 0.65 + pair * 0.8),
+                side * 0.35 * std::cos(t * 0.85 + pair));
+            o.R = w.R;
+            o.r = w.r;
+            o.bound_radius = o.R + o.r + 1e-4;
+            o.albedo = w.col;
+            o.reflectivity = 0.72;
+            o.shift_origin = true;
+            o.is_glass = cfg.enable_glass && w.glass;
+            o.ior = 1.50;
+            objs.push_back(o);
+        }
+    } else if (cfg.preset == ScenePreset::GRAZING_RIM) {
+        out_degree = 4;
+        cam.pos = {0.0, 0.14, 3.35};
+        cam.target = {0.0, 0.0, 0.0};
+        cam.fov_deg = 28.0;
+
+        const double radii_R[3] = {1.15, 0.82, 0.50};
+        const double radii_r[3] = {0.042, 0.036, 0.030};
+        const Vec3 cols[3] = {
+            {0.82, 0.88, 0.96},
+            {0.96, 0.72, 0.24},
+            {0.22, 0.80, 0.96},
+        };
+        for (int i = 0; i < 3; ++i) {
+            SceneObject o;
+            o.degree = 4;
+            o.shape = SurfaceShape::TORUS;
+            o.center = {0.0, 0.0, 0.0};
+            o.rot = Mat3::from_euler_xyz(
+                0.18 + 0.14 * std::sin(t * 0.5 + i * 1.1),
+                t * 0.35 + i * 0.8,
+                0.12 * std::cos(t * 0.4 + i));
+            o.R = radii_R[i];
+            o.r = radii_r[i];
+            o.bound_radius = o.R + o.r + 1e-4;
+            o.albedo = cols[i];
+            o.reflectivity = 0.70;
+            o.shift_origin = true;
+            objs.push_back(o);
+        }
+    } else if (cfg.preset == ScenePreset::DEEP_SPACE_CAD) {
+        out_degree = 4;
+        const double dist = 22.0;
+        cam.pos = {0.0, 1.4, dist};
+        cam.target = {0.0, 0.0, 0.0};
+        cam.fov_deg = 8.4;
+
+        SceneObject o1;
+        o1.degree = 4;
+        o1.shape = SurfaceShape::TORUS;
+        o1.center = {-0.88, 0.0, 0.0};
+        o1.rot = Mat3::from_euler_xyz(0.75 + 0.2 * std::sin(t * 0.6), t * 0.45, 0.25);
+        o1.R = 0.78;
+        o1.r = 0.22;
+        o1.bound_radius = o1.R + o1.r + 1e-4;
+        o1.albedo = {0.92, 0.72, 0.25};
+        o1.reflectivity = 0.60;
+        o1.shift_origin = false;
+        objs.push_back(o1);
+
+        SceneObject o2 = o1;
+        o2.center = {0.88, 0.0, 0.0};
+        o2.rot = Mat3::from_euler_xyz(0.75 + 0.2 * std::sin(t * 0.6), -t * 0.45, -0.25);
+        o2.albedo = {0.22, 0.74, 0.96};
+        objs.push_back(o2);
+    } else if (cfg.preset == ScenePreset::SEXTIC_STAR) {
+        out_degree = 6;
+        cam.pos = {0.0, 1.85, 6.4};
+        cam.target = {0.0, 0.0, 0.0};
+        cam.fov_deg = 40.0;
+
+        const Vec3 cols[3] = {
+            {0.94, 0.70, 0.22},
+            {0.20, 0.76, 0.95},
+            {0.90, 0.22, 0.36},
+        };
+        for (int r = 0; r < 2; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                const int sc = (c < 2) ? c : (3 - c);
+                SceneObject s;
+                s.degree = 6;
+                s.shape = SurfaceShape::SEXTIC_STAR;
+                s.center = {(static_cast<double>(c) - 1.5) * 1.95, 0.05 + 0.25 * std::sin(t + r + sc), (static_cast<double>(r) - 0.5) * 2.3};
+                s.rot = Mat3::from_euler_xyz(0.45 + t * 0.5, (c < 2 ? 1.0 : -1.0) * (0.3 + t * 0.6 + sc * 0.5), 0.2);
+                s.R = 1.0;
+                s.r = 0.0;
+                s.bound_radius = 1.12;
+                s.albedo = cols[(r + sc) % 3];
+                s.reflectivity = 0.62;
+                s.shift_origin = true;
+                objs.push_back(s);
+            }
+        }
+    } else {
+        out_degree = 6;
+        cam.pos = {0.0, 0.35, 5.1};
+        cam.target = {0.0, 0.05, 0.0};
+        cam.fov_deg = 36.0;
+
+        SceneObject h1;
+        h1.degree = 6;
+        h1.shape = SurfaceShape::TAUBIN_HEART;
+        h1.center = {-1.15, 0.15, 0.0};
+        h1.rot = Mat3::from_euler_xyz(-1.57079632679 + 0.12 * std::sin(t * 0.7), 0.25 + t * 0.55, 0.0);
+        h1.R = 1.0;
+        h1.r = 0.0;
+        h1.bound_radius = 1.38;
+        h1.albedo = {0.88, 0.10, 0.22};
+        h1.reflectivity = 0.58;
+        h1.shift_origin = true;
+        objs.push_back(h1);
+
+        SceneObject h2 = h1;
+        h2.center = {1.15, 0.15, 0.0};
+        h2.rot = Mat3::from_euler_xyz(-1.57079632679 + 0.12 * std::sin(t * 0.7), -0.25 - t * 0.55, 0.0);
+        h2.albedo = {0.94, 0.68, 0.18};
+        objs.push_back(h2);
+    }
+
+    if (std::fabs(cfg.cam_yaw) > 1e-6 || std::fabs(cfg.cam_pitch) > 1e-6) {
+        const Vec3 off = cam.pos - cam.target;
+        const double rad = length(off);
+        const double base_yaw = std::atan2(off.x, off.z);
+        const double base_pitch = std::asin(std::max(-0.99, std::min(0.99, off.y / std::max(1e-9, rad))));
+        const double yaw = base_yaw + cfg.cam_yaw;
+        const double pitch = std::max(-1.35, std::min(1.35, base_pitch + cfg.cam_pitch));
+        cam.pos = cam.target + Vec3{
+            rad * std::cos(pitch) * std::sin(yaw),
+            rad * std::sin(pitch),
+            rad * std::cos(pitch) * std::cos(yaw),
+        };
+    }
+}
+
+inline Vec3 compute_world_normal(const SceneObject& o, const Vec3& p_world) {
+    if (o.shape == SurfaceShape::TORUS) {
+        const float px = static_cast<float>(p_world.x - o.center.x);
+        const float py = static_cast<float>(p_world.y - o.center.y);
+        const float pz = static_cast<float>(p_world.z - o.center.z);
+        const float lx = static_cast<float>(o.rot.m[0][0]) * px + static_cast<float>(o.rot.m[1][0]) * py + static_cast<float>(o.rot.m[2][0]) * pz;
+        const float ly = static_cast<float>(o.rot.m[0][1]) * px + static_cast<float>(o.rot.m[1][1]) * py + static_cast<float>(o.rot.m[2][1]) * pz;
+        const float lz = static_cast<float>(o.rot.m[0][2]) * px + static_cast<float>(o.rot.m[1][2]) * py + static_cast<float>(o.rot.m[2][2]) * pz;
+        float nlx, nly, nlz;
+        torus_normal_local_f32(lx, ly, lz, static_cast<float>(o.R * o.R - o.r * o.r), static_cast<float>(2.0 * o.R * o.R), nlx, nly, nlz);
+        const float wx = static_cast<float>(o.rot.m[0][0]) * nlx + static_cast<float>(o.rot.m[0][1]) * nly + static_cast<float>(o.rot.m[0][2]) * nlz;
+        const float wy = static_cast<float>(o.rot.m[1][0]) * nlx + static_cast<float>(o.rot.m[1][1]) * nly + static_cast<float>(o.rot.m[1][2]) * nlz;
+        const float wz = static_cast<float>(o.rot.m[2][0]) * nlx + static_cast<float>(o.rot.m[2][1]) * nly + static_cast<float>(o.rot.m[2][2]) * nlz;
+        return {wx, wy, wz};
+    }
+    const Vec3 p_loc = o.rot.mul_transpose(p_world - o.center);
+    Vec3 n_loc = (o.shape == SurfaceShape::SEXTIC_STAR) ? sextic_star_normal_local(p_loc)
+                                                        : taubin_heart_normal_local(p_loc);
+    return normalize(o.rot.mul(n_loc));
+}
+
+// Studio procedural HDRI environment (overhead softbox + warm key + cool rim — zero std::pow!)
+inline Vec3 studio_sky_color(const Vec3& rd) noexcept {
+    const double t = clamp01(0.5 * (rd.y + 1.0));
+    const Vec3 bot = {0.018, 0.024, 0.045};
+    const Vec3 top = {0.055, 0.105, 0.210};
+    Vec3 base = bot * (1.0 - t) + top * t;
+    // Key studio spotlight
+    const double kdot = std::max(0.0, rd.x * 0.4945 + rd.y * 0.7642 + rd.z * 0.4046);
+    const double sp = fast_pow64(kdot);
+    base = base + Vec3{1.4, 1.28, 1.08} * sp;
+    // Overhead cool softbox strip for crisp chrome reflections
+    if (rd.y > 0.72 && std::fabs(rd.x) < 0.42 && std::fabs(rd.z) < 0.55) {
+        const double soft = clamp01((rd.y - 0.72) * 5.0);
+        base = base + Vec3{0.55, 0.68, 0.90} * soft;
+    }
+    return base;
+}
+
+// Fast background + checkerboard floor color evaluation for refracted rays exiting crystal glass!
+inline Vec3 evaluate_env_or_floor(const Vec3& ro, const Vec3& rd, bool has_floor) noexcept {
+    const Vec3 sky = studio_sky_color(rd);
+    if (has_floor && rd.y < -1e-4) {
+        const double tf = (-1.35 - ro.y) / rd.y;
+        if (tf > 0.0 && tf < 45.0) {
+            const double px = ro.x + rd.x * tf;
+            const double pz = ro.z + rd.z * tf;
+            const int cx = static_cast<int>(std::floor(px * 0.85));
+            const int cz = static_cast<int>(std::floor(pz * 0.85));
+            const bool chk = ((cx + cz) & 1) == 0;
+            const Vec3 fcol = chk ? Vec3{0.24, 0.27, 0.34} : Vec3{0.10, 0.12, 0.17};
+            const double fade = std::exp(-tf * 0.055);
+            return fcol * fade + sky * (1.0 - fade);
+        }
+    }
+    return sky;
+}
+
+inline Vec3 shade_surface_with_normal(
+    const SceneObject& o, const Vec3& p, const Vec3& n_in, const Vec3& view_rd,
+    bool in_shadow, const Vec3& light_dir) noexcept {
+    Vec3 n = (dot(n_in, view_rd) > 0.0) ? -n_in : n_in;
+    const Vec3 v = -view_rd;
+    const double ndl = std::max(0.0, dot(n, light_dir));
+    const Vec3 h = normalize(light_dir + v);
+    const double ndh = std::max(0.0, dot(n, h));
+    const double spec = fast_pow64(ndh);
+    const double fresnel = 0.08 + 0.92 * fast_pow4(1.0 - std::max(0.0, dot(n, v)));
+
+    // Cool studio fill light
+    const double fill = std::max(0.0, n.x * (-0.7378) + n.y * 0.4216 + n.z * (-0.5270)) * 0.28;
+    const double sh = in_shadow ? 0.18 : 1.0;
+    const Vec3 env = studio_sky_color(reflect(view_rd, n));
+    return o.albedo * (0.14 + 0.84 * ndl * sh + fill) +
+           Vec3{1.0, 0.97, 0.92} * (0.95 * spec * sh) +
+           env * (o.reflectivity * fresnel);
+}
+
+inline Vec3 shade_surface_fast(
+    const SceneObject& o, const Vec3& p, const Vec3& view_rd,
+    bool in_shadow, const Vec3& light_dir) noexcept {
+    return shade_surface_with_normal(o, p, compute_world_normal(o, p), view_rd, in_shadow, light_dir);
+}
+
+// Conservative exact 2D screen-space bounding box of a 3D sphere (center, rad) for fast primary culling.
+inline void project_sphere_screen_box(
+    const Vec3& center, double rad,
+    const Vec3& cam_pos, const Vec3& fwd, const Vec3& right, const Vec3& up,
+    double half_w, double half_h, int W, int H,
+    int& x0, int& y0, int& x1, int& y1) noexcept {
+    const Vec3 rel = center - cam_pos;
+    const double cz = dot(rel, fwd);
+    const double cx = dot(rel, right);
+    const double cy = dot(rel, up);
+    if (cz <= rad * 1.05) {
+        x0 = 0; y0 = 0; x1 = W - 1; y1 = H - 1;
+        return;
+    }
+    const double d2 = cx * cx + cy * cy + cz * cz;
+    const double r2 = rad * rad;
+    if (d2 <= r2 * 1.05) {
+        x0 = 0; y0 = 0; x1 = W - 1; y1 = H - 1;
+        return;
+    }
+    // Conservative screen-plane half-extents at depth (cz - rad)
+    const double inv_near = 1.0 / (cz - rad);
+    const double u_min = (cx - rad) * inv_near / half_w;
+    const double u_max = (cx + rad) * inv_near / half_w;
+    const double v_min = (cy - rad) * inv_near / half_h;
+    const double v_max = (cy + rad) * inv_near / half_h;
+
+    const double u_min2 = (cx - rad) / (cz * half_w);
+    const double u_max2 = (cx + rad) / (cz * half_w);
+    const double v_min2 = (cy - rad) / (cz * half_h);
+    const double v_max2 = (cy + rad) / (cz * half_h);
+
+    const double u0 = std::min(u_min, u_min2);
+    const double u1 = std::max(u_max, u_max2);
+    const double v0 = std::min(v_min, v_min2);
+    const double v1 = std::max(v_max, v_max2);
+
+    x0 = std::max(0, static_cast<int>(std::floor((u0 * 0.5 + 0.5) * W)) - 2);
+    x1 = std::min(W - 1, static_cast<int>(std::ceil((u1 * 0.5 + 0.5) * W)) + 2);
+    y0 = std::max(0, static_cast<int>(std::floor((0.5 - v1 * 0.5) * H)) - 2);
+    y1 = std::min(H - 1, static_cast<int>(std::ceil((0.5 - v0 * 0.5) * H)) + 2);
+}
+
+// ============================================================================
+// SingleSideRenderer — self-contained, thread-local full-frame (1280x720) renderer.
+// Each pinned-core worker owns its own SingleSideRenderer + ShowcaseSolverContext
+// with ZERO shared mutable state and ZERO redundant buffer layouts.
+// ============================================================================
+class SingleSideRenderer {
+public:
+    SolverFrameMetrics render_single_side(
         const ShowcaseConfig& cfg,
+        SolverKind kind,
         ShowcaseSolverContext& ctx,
-        std::vector<std::uint32_t>& fb_bgra) {
+        std::vector<std::uint32_t>& out_fb) {
         const auto frame_t0 = std::chrono::steady_clock::now();
         const int W = cfg.width;
         const int H = cfg.height;
         const std::size_t n_pix = static_cast<std::size_t>(W) * static_cast<std::size_t>(H);
-        fb_bgra.resize(n_pix);
+        out_fb.resize(n_pix);
 
-        std::vector<SceneObject> objs;
-        Camera cam;
         int D = 4;
-        build_scene(cfg, objs, cam, D);
+        Camera cam;
+        build_scene_objects(cfg, objs_, cam, D);
 
-        // Camera basis
-        const Vec3 fwd = normalize(cam.target - cam.pos);
-        const Vec3 right = normalize(cross(fwd, Vec3{0.0, 1.0, 0.0}));
-        const Vec3 up = cross(right, fwd);
-        const double aspect = static_cast<double>(W) / static_cast<double>(H);
-        const double half_h = std::tan(cam.fov_deg * 0.5 * 3.14159265358979323846 / 180.0);
-        const double half_w = half_h * aspect;
+        // Cache primary rays & static studio sky/floor background (recomputed ONLY on camera/preset change!)
+        ensure_camera_cache(W, H, cfg.preset, cam);
 
-        // Precompute camera rays (once per frame, shared identically by Left, Right & Oracle!)
-        primary_ro_.resize(n_pix);
-        primary_rd_.resize(n_pix);
-#if defined(SHOWCASE_HAS_OPENMP) && defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-        for (int y = 0; y < H; ++y) {
-            const double v = 1.0 - 2.0 * (static_cast<double>(y) + 0.5) / static_cast<double>(H);
-            for (int x = 0; x < W; ++x) {
-                const double u = 2.0 * (static_cast<double>(x) + 0.5) / static_cast<double>(W) - 1.0;
-                const std::size_t pi = static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(x);
-                primary_ro_[pi] = cam.pos;
-                primary_rd_[pi] = normalize(fwd + right * (u * half_w) + up * (v * half_h));
-            }
-        }
+        const bool want_soa = solver_uses_soa(kind);
+        const bool want_f64 = solver_uses_f64(kind);
+        const bool need_f64_oracle = cfg.diff_microscope;
 
-        // Build primary polynomial ray batch for the ENTIRE frame (100% identical rays for Left & Right!)
-        PolyBatch primary_batch;
-        build_poly_batch(D, objs, primary_ro_, primary_rd_, 1e-4, 1e5, primary_batch);
+        // 1) Primary ray batch via 2D screen-space projection + SoA float AVX2 culling!
+        const auto pb_t0 = std::chrono::steady_clock::now();
+        build_primary_batch_projected(
+            W, H, D, objs_, cam,
+            want_soa, want_f64, need_f64_oracle, primary_batch_);
+        const auto pb_t1 = std::chrono::steady_clock::now();
 
-        RenderResult res{};
-        res.degree = D;
+        SolverFrameMetrics m{};
+        m.prim_build_ms = std::chrono::duration<double, std::milli>(pb_t1 - pb_t0).count();
+        primary_t_.assign(n_pix, 1e30f);
+        primary_obj_.assign(n_pix, -1);
+        if (cfg.stage_heatmap) primary_cands_.assign(n_pix, 0);
 
-        // Solve primary + reflection/shadow passes for Left & Right (or active fullscreen solver)
-        struct HitBuffer {
-            std::vector<double> t;
-            std::vector<int> obj;
-            std::vector<std::uint16_t> cand_count;
-        };
-
-        auto run_solver_pipeline = [&](SolverKind kind, HitBuffer& primary_hits,
-                                       std::vector<std::uint32_t>& out_rgb,
-                                       SolverFrameMetrics& m) {
-            const auto st0 = std::chrono::steady_clock::now();
-            primary_hits.t.assign(n_pix, 1e30);
-            primary_hits.obj.assign(n_pix, -1);
-            primary_hits.cand_count.assign(n_pix, 0);
-
-            std::vector<double> u_out;
-            std::vector<std::uint8_t> hit_out;
-            const int reps = std::max(1, cfg.workload_mult);
-            SolveBatchTiming pt{};
-            for (int rep = 0; rep < reps; ++rep) {
-                auto t_rep = ctx.solve_first_root_01(
-                    kind, D, primary_batch.n,
-                    primary_batch.soa_f32.data(), primary_batch.aos_f32.data(),
-                    primary_batch.soa_f64.data(), primary_batch.aos_f64.data(),
-                    u_out, hit_out);
-                pt.wall_ms += t_rep.wall_ms;
-                pt.kernel_ms += t_rep.kernel_ms;
-                pt.rays += t_rep.rays;
-            }
+        const int reps = std::max(1, cfg.workload_mult);
+        for (int rep = 0; rep < reps; ++rep) {
+            auto pt = ctx.solve_first_root_01(
+                kind, D, primary_batch_.n,
+                primary_batch_.soa_f32.data(), primary_batch_.aos_f32.data(),
+                primary_batch_.soa_f64.data(), primary_batch_.aos_f64.data(),
+                u_out_, hit_out_);
             m.rays_tested += pt.rays;
             m.solver_wall_ms += pt.wall_ms;
             m.solver_kernel_ms += pt.kernel_ms;
+        }
 
-            for (std::size_t i = 0; i < primary_batch.n; ++i) {
-                const std::size_t pi = primary_batch.pix_idx[i];
-                ++primary_hits.cand_count[pi];
-                if (hit_out[i]) {
-                    const double t_world = primary_batch.shift_origin[i]
-                                               ? (primary_batch.t_lo[i] + u_out[i] * (primary_batch.t_hi[i] - primary_batch.t_lo[i]))
-                                               : (u_out[i] * primary_batch.t_hi[i]);
-                    if (t_world > 1e-4 && t_world < primary_hits.t[pi]) {
-                        primary_hits.t[pi] = t_world;
-                        primary_hits.obj[pi] = primary_batch.obj_idx[i];
-                    }
+        const bool track_cands = cfg.stage_heatmap;
+        for (std::size_t i = 0; i < primary_batch_.n; ++i) {
+            const std::size_t pi = primary_batch_.pix_idx[i];
+            if (track_cands) ++primary_cands_[pi];
+            if (hit_out_[i]) {
+                const float t_world = primary_batch_.shift_origin[i]
+                                          ? (primary_batch_.t_lo[i] + static_cast<float>(u_out_[i]) * (primary_batch_.t_hi[i] - primary_batch_.t_lo[i]))
+                                          : (static_cast<float>(u_out_[i]) * primary_batch_.t_hi[i]);
+                if (t_world > 1e-4f && t_world < primary_t_[pi]) {
+                    primary_t_[pi] = t_world;
+                    primary_obj_[pi] = primary_batch_.obj_idx[i];
                 }
             }
+        }
 
-            // Optional reflection & shadow rays (batched through the EXACT same polynomial solver!)
-            std::vector<std::uint8_t> in_shadow(n_pix, 0u);
-            std::vector<double> refl_t(n_pix, 1e30);
-            std::vector<int> refl_obj(n_pix, -1);
-            std::vector<Vec3> refl_ro(n_pix), refl_rd(n_pix);
-            const Vec3 light_dir = normalize({0.55, 0.85, 0.45});
+        // 2) Secondary analytical shadow + chrome reflection rays (SoA float culling + cached normals!)
+        in_shadow_.assign(n_pix, 0u);
+        refl_t_.assign(n_pix, 1e30f);
+        refl_obj_.assign(n_pix, -1);
+        shadow_floor_hits_.clear();
+        const Vec3 light_dir = normalize({0.55, 0.85, 0.45});
 
-            if (cfg.enable_reflections && cfg.preset != ScenePreset::DEEP_SPACE_CAD) {
-                std::vector<std::size_t> hit_pixels;
-                hit_pixels.reserve(n_pix / 3);
-                for (std::size_t pi = 0; pi < n_pix; ++pi) {
-                    if (primary_hits.obj[pi] >= 0) hit_pixels.push_back(pi);
-                }
+        hit_pixels_.clear();
+        for (std::size_t pi = 0; pi < n_pix; ++pi) {
+            if (primary_obj_[pi] >= 0) hit_pixels_.push_back(pi);
+        }
+        const std::size_t n_hits = hit_pixels_.size();
+        m.hits = n_hits;
 
-                // Shadow ray batch (including floor shadow rays!)
-                std::vector<Vec3> sh_ro, sh_rd;
-                std::vector<std::size_t> sh_pix;
-                sh_ro.reserve(n_pix / 2);
-                sh_rd.reserve(n_pix / 2);
-                sh_pix.reserve(n_pix / 2);
+        const auto sb_t0 = std::chrono::steady_clock::now();
+        hit_p_.resize(n_hits);
+        hit_n_.resize(n_hits);
+        hit_ro_x_.resize(n_hits);
+        hit_ro_y_.resize(n_hits);
+        hit_ro_z_.resize(n_hits);
+        refl_rd_x_.resize(n_hits);
+        refl_rd_y_.resize(n_hits);
+        refl_rd_z_.resize(n_hits);
 
-                const double floor_y = -1.35;
-                for (std::size_t pi = 0; pi < n_pix; ++pi) {
-                    const int oi = primary_hits.obj[pi];
-                    if (oi >= 0) {
-                        const Vec3 p = primary_ro_[pi] + primary_rd_[pi] * primary_hits.t[pi];
-                        const Vec3 n = compute_world_normal(objs[static_cast<std::size_t>(oi)], p);
-                        sh_ro.push_back(p + n * 2e-3);
-                        sh_rd.push_back(light_dir);
-                        sh_pix.push_back(pi);
-                        refl_ro[pi] = p + n * 2e-3;
-                        refl_rd[pi] = normalize(reflect(primary_rd_[pi], n));
-                    } else if (primary_rd_[pi].y < -1e-4) {
-                        const double tf = (floor_y - primary_ro_[pi].y) / primary_rd_[pi].y;
-                        if (tf > 0.0 && tf < 40.0) {
-                            const Vec3 pf = primary_ro_[pi] + primary_rd_[pi] * tf;
-                            sh_ro.push_back(pf + Vec3{0.0, 2e-3, 0.0});
-                            sh_rd.push_back(light_dir);
-                            sh_pix.push_back(pi);
-                        }
-                    }
-                }
+        const float cpx = static_cast<float>(cam_pos_.x);
+        const float cpy = static_cast<float>(cam_pos_.y);
+        const float cpz = static_cast<float>(cam_pos_.z);
 
-                PolyBatch shadow_batch;
-                build_poly_batch_indexed(D, objs, sh_ro, sh_rd, sh_pix, 1e-4, 40.0, shadow_batch);
-                if (shadow_batch.n > 0) {
-                    auto st = ctx.solve_first_root_01(
-                        kind, D, shadow_batch.n,
-                        shadow_batch.soa_f32.data(), shadow_batch.aos_f32.data(),
-                        shadow_batch.soa_f64.data(), shadow_batch.aos_f64.data(),
-                        u_out, hit_out);
-                    m.rays_tested += st.rays;
-                    m.solver_wall_ms += st.wall_ms;
-                    m.solver_kernel_ms += st.kernel_ms;
-                    for (std::size_t i = 0; i < shadow_batch.n; ++i) {
-                        if (hit_out[i]) in_shadow[shadow_batch.pix_idx[i]] = 1u;
-                    }
-                }
+        for (std::size_t k = 0; k < n_hits; ++k) {
+            const std::size_t pi = hit_pixels_[k];
+            const int oi = primary_obj_[pi];
+            const auto& o = objs_[static_cast<std::size_t>(oi)];
+            const float tw = primary_t_[pi];
+            const float rdx = primary_rd_x_[pi];
+            const float rdy = primary_rd_y_[pi];
+            const float rdz = primary_rd_z_[pi];
+            const Vec3 p{cpx + rdx * tw, cpy + rdy * tw, cpz + rdz * tw};
+            const Vec3 n = compute_world_normal(o, p);
+            hit_p_[k] = p;
+            hit_n_[k] = n;
+            const float nx = static_cast<float>(n.x);
+            const float ny = static_cast<float>(n.y);
+            const float nz = static_cast<float>(n.z);
+            hit_ro_x_[k] = static_cast<float>(p.x) + nx * 2e-3f;
+            hit_ro_y_[k] = static_cast<float>(p.y) + ny * 2e-3f;
+            hit_ro_z_[k] = static_cast<float>(p.z) + nz * 2e-3f;
+            const float dn2 = 2.0f * (rdx * nx + rdy * ny + rdz * nz);
+            const float rx = rdx - dn2 * nx;
+            const float ry = rdy - dn2 * ny;
+            const float rz = rdz - dn2 * nz;
+            const float inv_l = 1.0f / std::max(1e-20f, std::sqrt(rx * rx + ry * ry + rz * rz));
+            refl_rd_x_[k] = rx * inv_l;
+            refl_rd_y_[k] = ry * inv_l;
+            refl_rd_z_[k] = rz * inv_l;
+        }
 
-                // Reflection ray batch for hit pixels
-                if (!hit_pixels.empty()) {
-                    std::vector<Vec3> r_ro(hit_pixels.size()), r_rd(hit_pixels.size());
-                    for (std::size_t k = 0; k < hit_pixels.size(); ++k) {
-                        r_ro[k] = refl_ro[hit_pixels[k]];
-                        r_rd[k] = refl_rd[hit_pixels[k]];
-                    }
-                    PolyBatch refl_batch;
-                    build_poly_batch_indexed(D, objs, r_ro, r_rd, hit_pixels, 1e-4, 40.0, refl_batch);
-                    if (refl_batch.n > 0) {
-                        auto rt = ctx.solve_first_root_01(
-                            kind, D, refl_batch.n,
-                            refl_batch.soa_f32.data(), refl_batch.aos_f32.data(),
-                            refl_batch.soa_f64.data(), refl_batch.aos_f64.data(),
-                            u_out, hit_out);
-                        m.rays_tested += rt.rays;
-                        m.solver_wall_ms += rt.wall_ms;
-                        m.solver_kernel_ms += rt.kernel_ms;
-                        for (std::size_t i = 0; i < refl_batch.n; ++i) {
-                            if (hit_out[i]) {
-                                const std::size_t pi = refl_batch.pix_idx[i];
-                                const double tw = refl_batch.t_lo[i] + u_out[i] * (refl_batch.t_hi[i] - refl_batch.t_lo[i]);
-                                if (tw > 1e-4 && tw < refl_t[pi]) {
-                                    refl_t[pi] = tw;
-                                    refl_obj[pi] = refl_batch.obj_idx[i];
-                                }
+        double sec_solve_ms = 0.0;
+        if (cfg.enable_reflections && cfg.preset != ScenePreset::DEEP_SPACE_CAD) {
+            // 2a) Fast direct per-object shadow batch (2D projected floor shadows + SoA float surface shadows!)
+            build_shadow_batch_fast(
+                W, H, D, objs_, cam, light_dir,
+                want_soa, want_f64, sec_batch_);
+            if (sec_batch_.n > 0) {
+                const auto ss0 = std::chrono::steady_clock::now();
+                auto st = ctx.solve_first_root_01(
+                    kind, D, sec_batch_.n,
+                    sec_batch_.soa_f32.data(), sec_batch_.aos_f32.data(),
+                    sec_batch_.soa_f64.data(), sec_batch_.aos_f64.data(),
+                    u_out_, hit_out_);
+                const auto ss1 = std::chrono::steady_clock::now();
+                sec_solve_ms += std::chrono::duration<double, std::milli>(ss1 - ss0).count();
+                m.rays_tested += st.rays;
+                m.solver_wall_ms += st.wall_ms;
+                m.solver_kernel_ms += st.kernel_ms;
+                for (std::size_t i = 0; i < sec_batch_.n; ++i) {
+                    if (hit_out_[i]) {
+                        const std::size_t pi = sec_batch_.pix_idx[i];
+                        if (!in_shadow_[pi]) {
+                            in_shadow_[pi] = 1u;
+                            if (primary_obj_[pi] < 0 && has_floor_pix_[pi]) {
+                                shadow_floor_hits_.push_back(pi);
                             }
                         }
                     }
                 }
             }
 
-            // Shade pixels
-            out_rgb.resize(n_pix);
-            std::size_t hit_cnt = 0;
-#if defined(SHOWCASE_HAS_OPENMP) && defined(_OPENMP)
-#pragma omp parallel for reduction(+:hit_cnt) schedule(static)
-#endif
-            for (std::int64_t pi_i = 0; pi_i < static_cast<std::int64_t>(n_pix); ++pi_i) {
-                const std::size_t pi = static_cast<std::size_t>(pi_i);
-                if (primary_hits.obj[pi] >= 0) ++hit_cnt;
-                Vec3 col = shade_pixel(
-                    cfg, objs, primary_ro_[pi], primary_rd_[pi],
-                    primary_hits.obj[pi], primary_hits.t[pi],
-                    primary_hits.cand_count[pi],
-                    in_shadow[pi] != 0u,
-                    refl_ro[pi], refl_rd[pi], refl_obj[pi], refl_t[pi], light_dir);
-                // Rich filmic ACES-inspired tone-mapping + gamma 2.2 (deep contrast, vibrant metals)
-                auto tonemap = [](double x) {
-                    const double v = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
-                    return std::pow(clamp01(v), 1.0 / 2.2);
-                };
-                col.x = tonemap(col.x);
-                col.y = tonemap(col.y);
-                col.z = tonemap(col.z);
-                out_rgb[pi] = pack_bgra(
-                    static_cast<std::uint8_t>(col.x * 255.0 + 0.5),
-                    static_cast<std::uint8_t>(col.y * 255.0 + 0.5),
-                    static_cast<std::uint8_t>(col.z * 255.0 + 0.5));
-            }
-            m.hits = hit_cnt;
-            const auto st1 = std::chrono::steady_clock::now();
-            m.total_frame_ms = std::chrono::duration<double, std::milli>(st1 - st0).count();
-        };
-
-        HitBuffer left_hits, right_hits;
-        std::vector<std::uint32_t> left_fb, right_fb;
-
-        if (cfg.split_mode) {
-            run_solver_pipeline(cfg.left_solver, left_hits, left_fb, res.left);
-            run_solver_pipeline(cfg.right_solver, right_hits, right_fb, res.right);
-        } else if (cfg.fullscreen_right) {
-            run_solver_pipeline(cfg.right_solver, right_hits, right_fb, res.right);
-            left_fb = right_fb;
-            left_hits = right_hits;
-            res.left = res.right;
-        } else {
-            run_solver_pipeline(cfg.left_solver, left_hits, left_fb, res.left);
-            right_fb = left_fb;
-            right_hits = left_hits;
-            res.right = res.left;
-        }
-
-        res.total_rays_per_solver = std::max(res.left.rays_tested, res.right.rays_tested);
-
-        // Optional Precision Diff Microscope against exact FP64 Oracle!
-        if (cfg.diff_microscope) {
-            std::vector<double> ref_u;
-            std::vector<std::uint8_t> ref_hit;
-            ctx.solve_first_root_01(
-                SolverKind::POLYPP_CPU_FP64, D, primary_batch.n,
-                primary_batch.soa_f32.data(), primary_batch.aos_f32.data(),
-                primary_batch.soa_f64.data(), primary_batch.aos_f64.data(),
-                ref_u, ref_hit);
-
-            std::vector<double> oracle_t(n_pix, 1e30);
-            std::vector<int> oracle_obj(n_pix, -1);
-            for (std::size_t i = 0; i < primary_batch.n; ++i) {
-                if (ref_hit[i]) {
-                    const std::size_t pi = primary_batch.pix_idx[i];
-                    const double tw = primary_batch.shift_origin[i]
-                                          ? (primary_batch.t_lo[i] + ref_u[i] * (primary_batch.t_hi[i] - primary_batch.t_lo[i]))
-                                          : (ref_u[i] * primary_batch.t_hi[i]);
-                    if (tw > 1e-4 && tw < oracle_t[pi]) {
-                        oracle_t[pi] = tw;
-                        oracle_obj[pi] = primary_batch.obj_idx[i];
-                    }
-                }
-            }
-
-            auto apply_diff_overlay = [&](const HitBuffer& hb, std::vector<std::uint32_t>& fb, SolverFrameMetrics& m) {
-                std::size_t fmiss = 0, fhit = 0, herr = 0;
-                double max_e = 0.0;
-                for (std::size_t pi = 0; pi < n_pix; ++pi) {
-                    const bool o_hit = (oracle_obj[pi] >= 0);
-                    const bool s_hit = (hb.obj[pi] >= 0);
-                    // Dim underlying render slightly so precision errors POP vividly!
-                    std::uint32_t p = fb[pi];
-                    std::uint8_t r = static_cast<std::uint8_t>(((p >> 16) & 0xFFu) * 6 / 10);
-                    std::uint8_t g = static_cast<std::uint8_t>(((p >> 8) & 0xFFu) * 6 / 10);
-                    std::uint8_t b = static_cast<std::uint8_t>((p & 0xFFu) * 6 / 10);
-                    if (o_hit && !s_hit) {
-                        ++fmiss;
-                        // Bright neon red = FALSE MISS (surface hole / silhouette acne!)
-                        fb[pi] = pack_bgra(255, 28, 48);
-                    } else if (!o_hit && s_hit) {
-                        ++fhit;
-                        // Bright magenta = FALSE HIT (ghost artifact!)
-                        fb[pi] = pack_bgra(255, 30, 235);
-                    } else if (o_hit && s_hit) {
-                        const double rel = std::fabs(hb.t[pi] - oracle_t[pi]) / std::max(1.0, oracle_t[pi]);
-                        if (rel > max_e) max_e = rel;
-                        if (rel > 5e-4) {
-                            ++herr;
-                            // Bright amber/yellow = large depth error (shading/specular banding!)
-                            fb[pi] = pack_bgra(255, 210, 25);
-                        } else {
-                            fb[pi] = pack_bgra(r, g, b);
+            // 2b) Fast analytical chrome reflection batch (2-stage SoA float AVX2 cull + raw-pointer emit!)
+            if (n_hits > 0) {
+                build_ray_batch_fast(
+                    D, objs_, hit_ro_x_, hit_ro_y_, hit_ro_z_,
+                    refl_rd_x_, refl_rd_y_, refl_rd_z_, hit_pixels_, 1e-4f, 40.0f,
+                    want_soa, want_f64, sec_batch_);
+                if (sec_batch_.n > 0) {
+                    const auto rs0 = std::chrono::steady_clock::now();
+                    auto rt = ctx.solve_first_root_01(
+                        kind, D, sec_batch_.n,
+                        sec_batch_.soa_f32.data(), sec_batch_.aos_f32.data(),
+                        sec_batch_.soa_f64.data(), sec_batch_.aos_f64.data(),
+                        u_out_, hit_out_);
+                    const auto rs1 = std::chrono::steady_clock::now();
+                    sec_solve_ms += std::chrono::duration<double, std::milli>(rs1 - rs0).count();
+                    m.rays_tested += rt.rays;
+                    m.solver_wall_ms += rt.wall_ms;
+                    m.solver_kernel_ms += rt.kernel_ms;
+                    for (std::size_t i = 0; i < sec_batch_.n; ++i) {
+                        if (hit_out_[i]) {
+                            const std::size_t pi = sec_batch_.pix_idx[i];
+                            const float tw = sec_batch_.t_lo[i] + static_cast<float>(u_out_[i]) * (sec_batch_.t_hi[i] - sec_batch_.t_lo[i]);
+                            if (tw > 1e-4f && tw < refl_t_[pi]) {
+                                refl_t_[pi] = tw;
+                                refl_obj_[pi] = sec_batch_.obj_idx[i];
+                            }
                         }
-                    } else {
-                        fb[pi] = pack_bgra(r, g, b);
                     }
                 }
-                m.false_miss_pixels = fmiss;
-                m.false_hit_pixels = fhit;
-                m.high_err_pixels = herr;
-                m.max_depth_err = max_e;
-            };
+            }
 
-            apply_diff_overlay(left_hits, left_fb, res.left);
-            apply_diff_overlay(right_hits, right_fb, res.right);
-        }
+            // 2c) True Snell's-Law Crystal Glass Refraction (2-pass: internal exit quartic + transmitted scene ray!)
+            glass_k_.clear();
+            hit_glass_idx_.assign(n_hits, -1);
+            for (std::size_t k = 0; k < n_hits; ++k) {
+                const int oi = primary_obj_[hit_pixels_[k]];
+                if (objs_[static_cast<std::size_t>(oi)].is_glass) {
+                    hit_glass_idx_[k] = static_cast<int>(glass_k_.size());
+                    glass_k_.push_back(k);
+                }
+            }
+            const std::size_t n_glass = glass_k_.size();
+            if (n_glass > 0) {
+                glass_in_ro_x_.resize(n_glass);
+                glass_in_ro_y_.resize(n_glass);
+                glass_in_ro_z_.resize(n_glass);
+                glass_in_rd_x_.resize(n_glass);
+                glass_in_rd_y_.resize(n_glass);
+                glass_in_rd_z_.resize(n_glass);
+                glass_out_ro_x_.resize(n_glass);
+                glass_out_ro_y_.resize(n_glass);
+                glass_out_ro_z_.resize(n_glass);
+                glass_out_rd_x_.resize(n_glass);
+                glass_out_rd_y_.resize(n_glass);
+                glass_out_rd_z_.resize(n_glass);
+                glass_thick_.assign(n_glass, 0.25f);
+                glass_pix_.resize(n_glass);
+                refr_t_.assign(n_glass, 1e30f);
+                refr_obj_.assign(n_glass, -1);
 
-        // Composite split-screen framebuffer
-        const int split_x = cfg.split_mode
-                                ? std::max(0, std::min(W, static_cast<int>(cfg.split_frac * W)))
-                                : (cfg.fullscreen_right ? 0 : W);
-        for (int y = 0; y < H; ++y) {
-            const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
-            for (int x = 0; x < W; ++x) {
-                fb_bgra[row + static_cast<std::size_t>(x)] =
-                    (x < split_x) ? left_fb[row + static_cast<std::size_t>(x)]
-                                  : right_fb[row + static_cast<std::size_t>(x)];
+                // Pass G1: Refract into crystal glass & solve internal exit quartic ONLY against that exact torus!
+                // (<1ms build time, 100% pure polynomial solving!)
+                build_glass_internal_exit_batch(
+                    D, objs_, want_soa, want_f64, sec_batch_);
+                if (sec_batch_.n > 0) {
+                    const auto g1_0 = std::chrono::steady_clock::now();
+                    auto g1t = ctx.solve_first_root_01(
+                        kind, D, sec_batch_.n,
+                        sec_batch_.soa_f32.data(), sec_batch_.aos_f32.data(),
+                        sec_batch_.soa_f64.data(), sec_batch_.aos_f64.data(),
+                        u_out_, hit_out_);
+                    const auto g1_1 = std::chrono::steady_clock::now();
+                    sec_solve_ms += std::chrono::duration<double, std::milli>(g1_1 - g1_0).count();
+                    m.rays_tested += g1t.rays;
+                    m.solver_wall_ms += g1t.wall_ms;
+                    m.solver_kernel_ms += g1t.kernel_ms;
+
+                    for (std::size_t i = 0; i < sec_batch_.n; ++i) {
+                        const std::size_t gi = sec_batch_.pix_idx[i];
+                        const int oi = sec_batch_.obj_idx[i];
+                        const auto& o = objs_[static_cast<std::size_t>(oi)];
+                        const float ix = glass_in_rd_x_[gi], iy = glass_in_rd_y_[gi], iz = glass_in_rd_z_[gi];
+                        if (hit_out_[i]) {
+                            const float te = sec_batch_.t_lo[i] + static_cast<float>(u_out_[i]) * (sec_batch_.t_hi[i] - sec_batch_.t_lo[i]);
+                            glass_thick_[gi] = std::max(0.02f, te);
+                            const float ex = glass_in_ro_x_[gi] + ix * te;
+                            const float ey = glass_in_ro_y_[gi] + iy * te;
+                            const float ez = glass_in_ro_z_[gi] + iz * te;
+                            Vec3 ne = compute_world_normal(o, {ex, ey, ez});
+                            // Ensure normal opposes internal ray d_in (points inward into glass)
+                            float nex = static_cast<float>(ne.x), ney = static_cast<float>(ne.y), nez = static_cast<float>(ne.z);
+                            if (ix * nex + iy * ney + iz * nez > 0.0f) {
+                                nex = -nex; ney = -ney; nez = -nez;
+                            }
+                            float ox, oy, oz;
+                            refract_f32(ix, iy, iz, nex, ney, nez, static_cast<float>(o.ior), ox, oy, oz);
+                            // Push slightly past exit surface along outward normal (-ne_in)
+                            glass_out_ro_x_[gi] = ex - nex * 3e-3f;
+                            glass_out_ro_y_[gi] = ey - ney * 3e-3f;
+                            glass_out_ro_z_[gi] = ez - nez * 3e-3f;
+                            glass_out_rd_x_[gi] = ox;
+                            glass_out_rd_y_[gi] = oy;
+                            glass_out_rd_z_[gi] = oz;
+                        } else {
+                            // Grazing thin edge fallback: transmit straight through
+                            glass_out_ro_x_[gi] = glass_in_ro_x_[gi];
+                            glass_out_ro_y_[gi] = glass_in_ro_y_[gi];
+                            glass_out_ro_z_[gi] = glass_in_ro_z_[gi];
+                            glass_out_rd_x_[gi] = ix;
+                            glass_out_rd_y_[gi] = iy;
+                            glass_out_rd_z_[gi] = iz;
+                        }
+                    }
+
+                    // Pass G2: Trace exiting refracted rays through the scene behind the crystal glass!
+                    for (std::size_t gi = 0; gi < n_glass; ++gi) glass_pix_[gi] = gi;
+                    build_ray_batch_fast(
+                        D, objs_, glass_out_ro_x_, glass_out_ro_y_, glass_out_ro_z_,
+                        glass_out_rd_x_, glass_out_rd_y_, glass_out_rd_z_, glass_pix_, 1e-4f, 40.0f,
+                        want_soa, want_f64, sec_batch_);
+                    if (sec_batch_.n > 0) {
+                        const auto g2_0 = std::chrono::steady_clock::now();
+                        auto g2t = ctx.solve_first_root_01(
+                            kind, D, sec_batch_.n,
+                            sec_batch_.soa_f32.data(), sec_batch_.aos_f32.data(),
+                            sec_batch_.soa_f64.data(), sec_batch_.aos_f64.data(),
+                            u_out_, hit_out_);
+                        const auto g2_1 = std::chrono::steady_clock::now();
+                        sec_solve_ms += std::chrono::duration<double, std::milli>(g2_1 - g2_0).count();
+                        m.rays_tested += g2t.rays;
+                        m.solver_wall_ms += g2t.wall_ms;
+                        m.solver_kernel_ms += g2t.kernel_ms;
+                        for (std::size_t i = 0; i < sec_batch_.n; ++i) {
+                            if (hit_out_[i]) {
+                                const std::size_t gi = sec_batch_.pix_idx[i];
+                                const float tw = sec_batch_.t_lo[i] + static_cast<float>(u_out_[i]) * (sec_batch_.t_hi[i] - sec_batch_.t_lo[i]);
+                                if (tw > 1e-4f && tw < refr_t_[gi]) {
+                                    refr_t_[gi] = tw;
+                                    refr_obj_[gi] = sec_batch_.obj_idx[i];
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+        const auto sb_t1 = std::chrono::steady_clock::now();
+        m.sec_build_ms = std::max(0.0, std::chrono::duration<double, std::milli>(sb_t1 - sb_t0).count() - sec_solve_ms);
 
-        // Draw crisp split divider line
-        if (cfg.split_mode && split_x > 1 && split_x < W - 2) {
-            for (int y = 0; y < H; ++y) {
-                blend_pixel(fb_bgra.data(), W, H, split_x - 1, y, 0, 0, 0, 180);
-                blend_pixel(fb_bgra.data(), W, H, split_x, y, 255, 255, 255, 255);
-                blend_pixel(fb_bgra.data(), W, H, split_x + 1, y, 0, 0, 0, 180);
+        // 3) Fast LUT-backed shading (memcpy background + shadowed-floor list + crystal glass refraction + chrome!)
+        const auto sh_t0 = std::chrono::steady_clock::now();
+        const auto& lut = global_tonemap_lut();
+        const bool has_floor = (cfg.preset != ScenePreset::DEEP_SPACE_CAD);
+        if (cfg.stage_heatmap) {
+            const std::uint32_t c_miss0 = lut.pack_hdr_bgra({0.03, 0.05, 0.10});
+            const std::uint32_t c_s1    = lut.pack_hdr_bgra({0.08, 0.30, 0.72});
+            const std::uint32_t c_hit1  = lut.pack_hdr_bgra({0.10, 0.80, 0.65});
+            const std::uint32_t c_multi = lut.pack_hdr_bgra({0.98, 0.72, 0.12});
+            for (std::size_t pi = 0; pi < n_pix; ++pi) {
+                const std::uint16_t cc = primary_cands_[pi];
+                if (cc == 0) out_fb[pi] = c_miss0;
+                else if (primary_obj_[pi] < 0) out_fb[pi] = c_s1;
+                else if (cc == 1) out_fb[pi] = c_hit1;
+                else out_fb[pi] = c_multi;
+            }
+        } else {
+            std::memcpy(out_fb.data(), cached_bg_bgra_.data(), n_pix * sizeof(std::uint32_t));
+            for (std::size_t pi : shadow_floor_hits_) {
+                out_fb[pi] = cached_bg_shadow_full_[pi];
+            }
+            for (std::size_t k = 0; k < n_hits; ++k) {
+                const std::size_t pi = hit_pixels_[k];
+                const int oi = primary_obj_[pi];
+                const auto& o = objs_[static_cast<std::size_t>(oi)];
+                Vec3 col;
+                const int gi = (k < hit_glass_idx_.size()) ? hit_glass_idx_[k] : -1;
+                if (gi >= 0 && cfg.enable_reflections) {
+                    // Crystal glass Fresnel + Beer-Lambert jewel absorption + optical refraction!
+                    const Vec3 rrd{refl_rd_x_[k], refl_rd_y_[k], refl_rd_z_[k]};
+                    Vec3 refl_col = studio_sky_color(rrd);
+                    if (refl_obj_[pi] >= 0) {
+                        const auto& ro_obj = objs_[static_cast<std::size_t>(refl_obj_[pi])];
+                        const Vec3 rro{hit_ro_x_[k], hit_ro_y_[k], hit_ro_z_[k]};
+                        refl_col = shade_surface_fast(ro_obj, rro + rrd * static_cast<double>(refl_t_[pi]), rrd, false, light_dir);
+                    }
+                    const Vec3 tro{glass_out_ro_x_[static_cast<std::size_t>(gi)],
+                                   glass_out_ro_y_[static_cast<std::size_t>(gi)],
+                                   glass_out_ro_z_[static_cast<std::size_t>(gi)]};
+                    const Vec3 trd{glass_out_rd_x_[static_cast<std::size_t>(gi)],
+                                   glass_out_rd_y_[static_cast<std::size_t>(gi)],
+                                   glass_out_rd_z_[static_cast<std::size_t>(gi)]};
+                    Vec3 trans_col;
+                    const int bg_oi = refr_obj_[static_cast<std::size_t>(gi)];
+                    if (bg_oi >= 0) {
+                        const auto& bg_obj = objs_[static_cast<std::size_t>(bg_oi)];
+                        trans_col = shade_surface_fast(
+                            bg_obj, tro + trd * static_cast<double>(refr_t_[static_cast<std::size_t>(gi)]),
+                            trd, false, light_dir);
+                    } else {
+                        trans_col = evaluate_env_or_floor(tro, trd, has_floor);
+                    }
+                    // Beer-Lambert jewel tint based on actual analytical path length through glass!
+                    const double thick = static_cast<double>(glass_thick_[static_cast<std::size_t>(gi)]);
+                    const Vec3 tint{
+                        std::exp(-(1.0 - o.albedo.x) * 2.1 * thick),
+                        std::exp(-(1.0 - o.albedo.y) * 2.1 * thick),
+                        std::exp(-(1.0 - o.albedo.z) * 2.1 * thick),
+                    };
+                    Vec3 n = hit_n_[k];
+                    if (dot(n, primary_rd_[pi]) > 0.0) n = -n;
+                    const double cos_t = std::max(0.0, -dot(primary_rd_[pi], n));
+                    const double fresnel = 0.06 + 0.94 * fast_pow4(1.0 - cos_t);
+                    const Vec3 h = normalize(light_dir - primary_rd_[pi]);
+                    const double spec = fast_pow64(std::max(0.0, dot(n, h)));
+                    col = (trans_col * tint) * (1.0 - fresnel) + refl_col * fresnel +
+                          Vec3{1.15, 1.12, 1.08} * (1.25 * spec);
+                } else {
+                    col = shade_surface_with_normal(o, hit_p_[k], hit_n_[k], primary_rd_[pi], in_shadow_[pi] != 0u, light_dir);
+                    if (refl_obj_[pi] >= 0) {
+                        const auto& ro_obj = objs_[static_cast<std::size_t>(refl_obj_[pi])];
+                        const Vec3 rro{hit_ro_x_[k], hit_ro_y_[k], hit_ro_z_[k]};
+                        const Vec3 rrd{refl_rd_x_[k], refl_rd_y_[k], refl_rd_z_[k]};
+                        const Vec3 rp = rro + rrd * static_cast<double>(refl_t_[pi]);
+                        const Vec3 rcol = shade_surface_fast(ro_obj, rp, rrd, false, light_dir);
+                        col = col * (1.0 - 0.35 * o.reflectivity) + rcol * (0.58 * o.reflectivity);
+                    }
+                }
+                out_fb[pi] = lut.pack_hdr_bgra(col);
             }
         }
+        const auto sh_t1 = std::chrono::steady_clock::now();
+        m.shade_ms = std::chrono::duration<double, std::milli>(sh_t1 - sh_t0).count();
 
-        // Record sparkline history (solver ms)
-        left_ms_hist_.push_back(res.left.solver_wall_ms);
-        right_ms_hist_.push_back(res.right.solver_kernel_ms);
-        if (left_ms_hist_.size() > 140) left_ms_hist_.pop_front();
-        if (right_ms_hist_.size() > 140) right_ms_hist_.pop_front();
+        // 4) Optional Live FP64 Oracle Diff Microscope
+        if (cfg.diff_microscope) {
+            ctx.solve_first_root_01(
+                SolverKind::POLYPP_CPU_FP64, D, primary_batch_.n,
+                nullptr, nullptr, primary_batch_.soa_f64.data(), nullptr,
+                oracle_u_, oracle_hit_);
 
-        // Draw clean, publication-grade HUD overlay
-        draw_hud(cfg, res, fb_bgra.data(), W, H, split_x);
+            oracle_t_.assign(n_pix, 1e30);
+            oracle_obj_.assign(n_pix, -1);
+            for (std::size_t i = 0; i < primary_batch_.n; ++i) {
+                if (oracle_hit_[i]) {
+                    const std::size_t pi = primary_batch_.pix_idx[i];
+                    const double tw = primary_batch_.shift_origin[i]
+                                          ? (static_cast<double>(primary_batch_.t_lo[i]) + oracle_u_[i] * static_cast<double>(primary_batch_.t_hi[i] - primary_batch_.t_lo[i]))
+                                          : (oracle_u_[i] * static_cast<double>(primary_batch_.t_hi[i]));
+                    if (tw > 1e-4 && tw < oracle_t_[pi]) {
+                        oracle_t_[pi] = tw;
+                        oracle_obj_[pi] = primary_batch_.obj_idx[i];
+                    }
+                }
+            }
 
-        (void)frame_t0;
-        return res;
+            std::size_t fmiss = 0, fhit = 0, herr = 0;
+            double max_e = 0.0;
+            for (std::size_t pi = 0; pi < n_pix; ++pi) {
+                const bool o_hit = (oracle_obj_[pi] >= 0);
+                const bool s_hit = (primary_obj_[pi] >= 0);
+                std::uint32_t p = out_fb[pi];
+                std::uint8_t r = static_cast<std::uint8_t>(((p >> 16) & 0xFFu) * 6 / 10);
+                std::uint8_t g = static_cast<std::uint8_t>(((p >> 8) & 0xFFu) * 6 / 10);
+                std::uint8_t b = static_cast<std::uint8_t>((p & 0xFFu) * 6 / 10);
+                if (o_hit && !s_hit) {
+                    ++fmiss;
+                    out_fb[pi] = pack_bgra(255, 28, 48);
+                } else if (!o_hit && s_hit) {
+                    ++fhit;
+                    out_fb[pi] = pack_bgra(255, 30, 235);
+                } else if (o_hit && s_hit) {
+                    const double rel = std::fabs(static_cast<double>(primary_t_[pi]) - oracle_t_[pi]) / std::max(1.0, oracle_t_[pi]);
+                    if (rel > max_e) max_e = rel;
+                    if (rel > 5e-4) {
+                        ++herr;
+                        out_fb[pi] = pack_bgra(255, 210, 25);
+                    } else {
+                        out_fb[pi] = pack_bgra(r, g, b);
+                    }
+                } else {
+                    out_fb[pi] = pack_bgra(r, g, b);
+                }
+            }
+            m.false_miss_pixels = fmiss;
+            m.false_hit_pixels = fhit;
+            m.high_err_pixels = herr;
+            m.max_depth_err = max_e;
+        }
+
+        const auto frame_t1 = std::chrono::steady_clock::now();
+        m.total_frame_ms = std::chrono::duration<double, std::milli>(frame_t1 - frame_t0).count();
+        return m;
     }
 
 private:
-    struct PolyBatch {
+    struct PolyBatchSingle {
         std::size_t n = 0;
         std::vector<std::size_t> pix_idx;
         std::vector<int> obj_idx;
-        std::vector<double> t_lo;
-        std::vector<double> t_hi;
+        std::vector<float> t_lo;
+        std::vector<float> t_hi;
         std::vector<std::uint8_t> shift_origin;
+        std::vector<float> col_f32[7];  // direct native FP32 SoA columns (zero double->float pass!)
+        std::vector<double> col_f64[7]; // direct native FP64 SoA columns
         std::vector<float> soa_f32;
         std::vector<float> aos_f32;
         std::vector<double> soa_f64;
         std::vector<double> aos_f64;
+
+        void clear_all(int D) {
+            n = 0;
+            pix_idx.clear();
+            obj_idx.clear();
+            t_lo.clear();
+            t_hi.clear();
+            shift_origin.clear();
+            for (int k = 0; k <= D; ++k) {
+                col_f32[k].clear();
+                col_f64[k].clear();
+            }
+            aos_f32.clear();
+            aos_f64.clear();
+        }
+
+        void finalize_soa(int D, bool need_soa_f32, bool need_soa_f64, bool built_col_f32) {
+            n = pix_idx.size();
+            if (n == 0) return;
+            if (need_soa_f64) {
+                soa_f64.resize(static_cast<std::size_t>(D + 1) * n);
+                for (int k = 0; k <= D; ++k) {
+                    std::memcpy(soa_f64.data() + static_cast<std::size_t>(k) * n,
+                                col_f64[k].data(), n * sizeof(double));
+                }
+            }
+            if (need_soa_f32) {
+                soa_f32.resize(static_cast<std::size_t>(D + 1) * n);
+                if (built_col_f32) {
+                    for (int k = 0; k <= D; ++k) {
+                        std::memcpy(soa_f32.data() + static_cast<std::size_t>(k) * n,
+                                    col_f32[k].data(), n * sizeof(float));
+                    }
+                } else {
+                    for (int k = 0; k <= D; ++k) {
+                        float* dst = soa_f32.data() + static_cast<std::size_t>(k) * n;
+                        const double* src = col_f64[k].data();
+                        for (std::size_t i = 0; i < n; ++i) dst[i] = static_cast<float>(src[i]);
+                    }
+                }
+            }
+        }
     };
 
-    std::vector<Vec3> primary_ro_;
+    struct Vec3f { float x, y, z; };
+
+    // Cached camera rays + static background buffers (contiguous SoA float arrays for AVX2 culling!)
+    int cached_W_ = 0, cached_H_ = 0;
+    ScenePreset cached_preset_ = ScenePreset::COUNT;
+    Vec3 cam_pos_{}, cam_target_{}, cam_fwd_{}, cam_right_{}, cam_up_{};
+    double cam_fov_ = 0.0, half_w_ = 0.0, half_h_ = 0.0;
     std::vector<Vec3> primary_rd_;
-    std::deque<double> left_ms_hist_;
-    std::deque<double> right_ms_hist_;
+    std::vector<float> primary_rd_x_, primary_rd_y_, primary_rd_z_;
+    std::vector<std::uint32_t> cached_bg_bgra_;
+    std::vector<std::uint32_t> cached_bg_shadow_full_;
+    std::vector<std::uint8_t> has_floor_pix_;
+    std::vector<Vec3f> floor_pos_full_;
 
-    static Vec3 compute_world_normal(const SceneObject& o, const Vec3& p_world) {
-        const Vec3 p_loc = o.rot.mul_transpose(p_world - o.center);
-        Vec3 n_loc;
-        if (o.shape == SurfaceShape::TORUS) n_loc = torus_normal_local(p_loc, o.R, o.r);
-        else if (o.shape == SurfaceShape::SEXTIC_STAR) n_loc = sextic_star_normal_local(p_loc);
-        else n_loc = taubin_heart_normal_local(p_loc);
-        return normalize(o.rot.mul(n_loc));
-    }
+    // Reusable per-frame scratch buffers (zero heap churn after frame 1!)
+    std::vector<SceneObject> objs_;
+    PolyBatchSingle primary_batch_;
+    PolyBatchSingle sec_batch_;
+    std::vector<double> u_out_, oracle_u_;
+    std::vector<std::uint8_t> hit_out_, oracle_hit_;
+    std::vector<float> primary_t_, refl_t_;
+    std::vector<double> oracle_t_;
+    std::vector<int> primary_obj_, refl_obj_, oracle_obj_;
+    std::vector<std::uint16_t> primary_cands_;
+    std::vector<std::uint8_t> in_shadow_;
+    std::vector<std::size_t> hit_pixels_, shadow_floor_hits_;
+    std::vector<Vec3> hit_p_, hit_n_;
+    std::vector<float> hit_ro_x_, hit_ro_y_, hit_ro_z_;
+    std::vector<float> refl_rd_x_, refl_rd_y_, refl_rd_z_;
+    std::vector<std::uint32_t> cand_idx_;
+    // Crystal Glass Snell's-Law Refraction scratch buffers
+    std::vector<std::size_t> glass_k_, glass_pix_;
+    std::vector<int> hit_glass_idx_, refr_obj_;
+    std::vector<float> glass_in_ro_x_, glass_in_ro_y_, glass_in_ro_z_;
+    std::vector<float> glass_in_rd_x_, glass_in_rd_y_, glass_in_rd_z_;
+    std::vector<float> glass_out_ro_x_, glass_out_ro_y_, glass_out_ro_z_;
+    std::vector<float> glass_out_rd_x_, glass_out_rd_y_, glass_out_rd_z_;
+    std::vector<float> glass_thick_, refr_t_;
 
-    static Vec3 sky_color(const Vec3& rd) {
-        const double t = clamp01(0.5 * (rd.y + 1.0));
-        // Sleek dark obsidian-navy studio gradient
-        const Vec3 bot = {0.02, 0.03, 0.06};
-        const Vec3 top = {0.06, 0.11, 0.22};
-        const Vec3 base = bot * (1.0 - t) + top * t;
-        const Vec3 sun = normalize({0.55, 0.85, 0.45});
-        const double sp = std::pow(std::max(0.0, dot(rd, sun)), 64.0);
-        return base + Vec3{1.0, 0.92, 0.78} * (1.1 * sp);
-    }
+    void ensure_camera_cache(int W, int H, ScenePreset preset, const Camera& cam) {
+        const bool same = (W == cached_W_ && H == cached_H_ && preset == cached_preset_ &&
+                           std::fabs(cam.pos.x - cam_pos_.x) < 1e-9 &&
+                           std::fabs(cam.pos.y - cam_pos_.y) < 1e-9 &&
+                           std::fabs(cam.pos.z - cam_pos_.z) < 1e-9 &&
+                           std::fabs(cam.target.x - cam_target_.x) < 1e-9 &&
+                           std::fabs(cam.target.y - cam_target_.y) < 1e-9 &&
+                           std::fabs(cam.target.z - cam_target_.z) < 1e-9 &&
+                           std::fabs(cam.fov_deg - cam_fov_) < 1e-9);
+        if (same) return;
 
-    static Vec3 shade_surface(
-        const SceneObject& o, const Vec3& p, const Vec3& view_rd,
-        bool in_shadow, const Vec3& light_dir) {
-        Vec3 n = compute_world_normal(o, p);
-        if (dot(n, view_rd) > 0.0) n = -n;
-        const Vec3 v = -view_rd;
-        const double ndl = std::max(0.0, dot(n, light_dir));
-        const Vec3 h = normalize(light_dir + v);
-        const double ndh = std::max(0.0, dot(n, h));
-        const double spec = std::pow(ndh, 72.0);
-        const double fresnel = 0.08 + 0.92 * std::pow(1.0 - std::max(0.0, dot(n, v)), 4.0);
+        cached_W_ = W;
+        cached_H_ = H;
+        cached_preset_ = preset;
+        cam_pos_ = cam.pos;
+        cam_target_ = cam.target;
+        cam_fov_ = cam.fov_deg;
 
-        // Secondary cool fill light
-        const Vec3 fill_dir = normalize({-0.7, 0.4, -0.5});
-        const double fill = std::max(0.0, dot(n, fill_dir)) * 0.28;
+        cam_fwd_ = normalize(cam.target - cam.pos);
+        cam_right_ = normalize(cross(cam_fwd_, Vec3{0.0, 1.0, 0.0}));
+        cam_up_ = cross(cam_right_, cam_fwd_);
+        const double aspect = static_cast<double>(W) / static_cast<double>(H);
+        half_h_ = std::tan(cam.fov_deg * 0.5 * 3.14159265358979323846 / 180.0);
+        half_w_ = half_h_ * aspect;
 
-        const double sh = in_shadow ? 0.18 : 1.0;
-        const Vec3 env = sky_color(reflect(view_rd, n));
-        Vec3 col = o.albedo * (0.14 + 0.82 * ndl * sh + fill) +
-                   Vec3{1.0, 0.97, 0.92} * (0.85 * spec * sh) +
-                   env * (o.reflectivity * fresnel);
-        return col;
-    }
+        const std::size_t n_pix = static_cast<std::size_t>(W) * static_cast<std::size_t>(H);
+        primary_rd_.resize(n_pix);
+        primary_rd_x_.resize(n_pix);
+        primary_rd_y_.resize(n_pix);
+        primary_rd_z_.resize(n_pix);
+        cached_bg_bgra_.resize(n_pix);
+        cached_bg_shadow_full_.assign(n_pix, 0u);
+        has_floor_pix_.assign(n_pix, 0u);
+        floor_pos_full_.assign(n_pix, Vec3f{0.0f, 0.0f, 0.0f});
 
-    static Vec3 shade_pixel(
-        const ShowcaseConfig& cfg,
-        const std::vector<SceneObject>& objs,
-        const Vec3& ro, const Vec3& rd,
-        int hit_obj, double hit_t, std::uint16_t cand_count,
-        bool in_shadow,
-        const Vec3& refl_ro, const Vec3& refl_rd, int refl_obj, double refl_t,
-        const Vec3& light_dir) {
-        if (cfg.stage_heatmap) {
-            if (cand_count == 0) return {0.03, 0.05, 0.10};          // Bounding-sphere miss
-            if (hit_obj < 0) return {0.08, 0.30, 0.72};              // Stage 1 Bernstein convex-hull miss!
-            if (cand_count == 1) return {0.10, 0.80, 0.65};          // Single candidate hit (Stage 1B/2)
-            return {0.98, 0.72, 0.12};                               // Multi-object overlap / heavy OQS
-        }
+        const auto& lut = global_tonemap_lut();
+        const double floor_y = -1.35;
+        const bool has_floor = (preset != ScenePreset::DEEP_SPACE_CAD);
 
-        if (hit_obj >= 0) {
-            const auto& o = objs[static_cast<std::size_t>(hit_obj)];
-            const Vec3 p = ro + rd * hit_t;
-            Vec3 base = shade_surface(o, p, rd, in_shadow, light_dir);
-            if (refl_obj >= 0) {
-                const auto& ro_obj = objs[static_cast<std::size_t>(refl_obj)];
-                const Vec3 rp = refl_ro + refl_rd * refl_t;
-                const Vec3 rcol = shade_surface(ro_obj, rp, refl_rd, false, light_dir);
-                base = base * (1.0 - 0.35 * o.reflectivity) + rcol * (0.55 * o.reflectivity);
-            }
-            return base;
-        }
+        for (int y = 0; y < H; ++y) {
+            const double v = 1.0 - 2.0 * (static_cast<double>(y) + 0.5) / static_cast<double>(H);
+            const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
+            for (int x = 0; x < W; ++x) {
+                const double u = 2.0 * (static_cast<double>(x) + 0.5) / static_cast<double>(W) - 1.0;
+                const std::size_t pi = row + static_cast<std::size_t>(x);
+                const Vec3 rd = normalize(cam_fwd_ + cam_right_ * (u * half_w_) + cam_up_ * (v * half_h_));
+                primary_rd_[pi] = rd;
+                primary_rd_x_[pi] = static_cast<float>(rd.x);
+                primary_rd_y_[pi] = static_cast<float>(rd.y);
+                primary_rd_z_[pi] = static_cast<float>(rd.z);
 
-        // Glossy checkerboard floor plane y = -1.35 (for gallery & sextic presets)
-        if (cfg.preset != ScenePreset::DEEP_SPACE_CAD && rd.y < -1e-4) {
-            const double floor_y = -1.35;
-            const double tf = (floor_y - ro.y) / rd.y;
-            if (tf > 0.0 && tf < 45.0) {
-                const Vec3 pf = ro + rd * tf;
-                const int cx = static_cast<int>(std::floor(pf.x * 0.85));
-                const int cz = static_cast<int>(std::floor(pf.z * 0.85));
-                const bool chk = ((cx + cz) & 1) == 0;
-                Vec3 fcol = chk ? Vec3{0.20, 0.22, 0.27} : Vec3{0.10, 0.11, 0.15};
-                if (in_shadow) fcol = fcol * 0.32;
-                const double fade = std::exp(-tf * 0.055);
-                return fcol * fade + sky_color(rd) * (1.0 - fade);
-            }
-        }
-
-        return sky_color(rd);
-    }
-
-    static void pack_poly_batch_buffers(int D, PolyBatch& b, const std::vector<double>& coeffs_aos_raw) {
-        const std::size_t N = b.n;
-        const int stride = D + 1;
-        b.aos_f64 = coeffs_aos_raw;
-        b.aos_f32.resize(N * static_cast<std::size_t>(stride));
-        b.soa_f64.resize(N * static_cast<std::size_t>(stride));
-        b.soa_f32.resize(N * static_cast<std::size_t>(stride));
-#if defined(SHOWCASE_HAS_OPENMP) && defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-        for (std::int64_t i = 0; i < static_cast<std::int64_t>(N); ++i) {
-            const std::size_t ui = static_cast<std::size_t>(i);
-            const std::size_t base = ui * static_cast<std::size_t>(stride);
-            for (int k = 0; k <= D; ++k) {
-                const double v = b.aos_f64[base + static_cast<std::size_t>(k)];
-                b.aos_f32[base + static_cast<std::size_t>(k)] = static_cast<float>(v);
-                b.soa_f64[static_cast<std::size_t>(k) * N + ui] = v;
-                b.soa_f32[static_cast<std::size_t>(k) * N + ui] = static_cast<float>(v);
-            }
-        }
-    }
-
-    static void build_poly_batch(
-        int D, const std::vector<SceneObject>& objs,
-        const std::vector<Vec3>& ros, const std::vector<Vec3>& rds,
-        double t_min, double t_max, PolyBatch& out) {
-        std::vector<std::size_t> all_idx(ros.size());
-        for (std::size_t i = 0; i < ros.size(); ++i) all_idx[i] = i;
-        build_poly_batch_indexed(D, objs, ros, rds, all_idx, t_min, t_max, out);
-    }
-
-    static void build_poly_batch_indexed(
-        int D, const std::vector<SceneObject>& objs,
-        const std::vector<Vec3>& ros, const std::vector<Vec3>& rds,
-        const std::vector<std::size_t>& pix_map,
-        double t_min, double t_max, PolyBatch& out) {
-        const int stride = D + 1;
-        out.n = 0;
-        out.pix_idx.clear();
-        out.obj_idx.clear();
-        out.t_lo.clear();
-        out.t_hi.clear();
-        out.shift_origin.clear();
-
-        // Thread-local candidate gathering for fast multi-core ray-polynomial packing
-        int n_thr = 1;
-#if defined(SHOWCASE_HAS_OPENMP) && defined(_OPENMP)
-        n_thr = omp_get_max_threads();
-#endif
-        struct LocalBuf {
-            std::vector<std::size_t> pix;
-            std::vector<int> obj;
-            std::vector<double> lo, hi;
-            std::vector<std::uint8_t> sh;
-            std::vector<double> c;
-        };
-        std::vector<LocalBuf> tls(static_cast<std::size_t>(n_thr));
-        const std::size_t n_rays = ros.size();
-
-#if defined(SHOWCASE_HAS_OPENMP) && defined(_OPENMP)
-#pragma omp parallel
-#endif
-        {
-            int tid = 0;
-#if defined(SHOWCASE_HAS_OPENMP) && defined(_OPENMP)
-            tid = omp_get_thread_num();
-#endif
-            auto& lb = tls[static_cast<std::size_t>(tid)];
-            double coeffs[7];
-#if defined(SHOWCASE_HAS_OPENMP) && defined(_OPENMP)
-#pragma omp for schedule(static)
-#endif
-            for (std::int64_t r_i = 0; r_i < static_cast<std::int64_t>(n_rays); ++r_i) {
-                const std::size_t r = static_cast<std::size_t>(r_i);
-                const Vec3& ro = ros[r];
-                const Vec3& rd = rds[r];
-                for (std::size_t oi = 0; oi < objs.size(); ++oi) {
-                    const auto& o = objs[oi];
-                    double lo = 0.0, hi = 0.0;
-                    if (!intersect_bounding_sphere(ro, rd, o.center, o.bound_radius, t_min, t_max, lo, hi)) {
+                const Vec3 sky = studio_sky_color(rd);
+                if (has_floor && rd.y < -1e-4) {
+                    const double tf = (floor_y - cam.pos.y) / rd.y;
+                    if (tf > 0.0 && tf < 45.0) {
+                        const Vec3 pf = cam.pos + rd * tf;
+                        const int cx = static_cast<int>(std::floor(pf.x * 0.85));
+                        const int cz = static_cast<int>(std::floor(pf.z * 0.85));
+                        const bool chk = ((cx + cz) & 1) == 0;
+                        const Vec3 fcol = chk ? Vec3{0.20, 0.22, 0.27} : Vec3{0.10, 0.11, 0.15};
+                        const double fade = std::exp(-tf * 0.055);
+                        cached_bg_bgra_[pi] = lut.pack_hdr_bgra(fcol * fade + sky * (1.0 - fade));
+                        if (tf < 40.0) {
+                            has_floor_pix_[pi] = 1u;
+                            floor_pos_full_[pi] = {static_cast<float>(pf.x), static_cast<float>(floor_y + 2e-3), static_cast<float>(pf.z)};
+                            cached_bg_shadow_full_[pi] = lut.pack_hdr_bgra((fcol * 0.30) * fade + sky * (1.0 - fade));
+                        }
                         continue;
                     }
-                    const Vec3 o_loc = o.rot.mul_transpose(ro - o.center);
+                }
+                cached_bg_bgra_[pi] = lut.pack_hdr_bgra(sky);
+            }
+        }
+    }
+
+    void build_primary_batch_projected(
+        int W, int H, int D, const std::vector<SceneObject>& objs, const Camera& cam,
+        bool want_soa, bool want_f64, bool need_f64_oracle, PolyBatchSingle& out) {
+        out.clear_all(D);
+        const bool fast_f32_torus = (!want_f64 && !need_f64_oracle && D == 4 &&
+                                     !objs.empty() && objs[0].shape == SurfaceShape::TORUS && objs[0].shift_origin);
+        const bool store_col_f32 = fast_f32_torus && want_soa;
+        const bool store_col_f64 = (!fast_f32_torus) && (want_soa || need_f64_oracle);
+        const bool store_aos_f32 = (!want_soa && !want_f64);
+        const bool store_aos_f64 = (!want_soa && want_f64);
+
+        if (fast_f32_torus) {
+            const float* rdx_arr = primary_rd_x_.data();
+            const float* rdy_arr = primary_rd_y_.data();
+            const float* rdz_arr = primary_rd_z_.data();
+            float c32[5];
+
+            for (std::size_t oi = 0; oi < objs.size(); ++oi) {
+                const auto& o = objs[oi];
+                int x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;
+                project_sphere_screen_box(
+                    o.center, o.bound_radius, cam.pos, cam_fwd_, cam_right_, cam_up_,
+                    half_w_, half_h_, W, H, x0, y0, x1, y1);
+                if (x0 > x1 || y0 > y1) continue;
+
+                const float ocx = static_cast<float>(cam.pos.x - o.center.x);
+                const float ocy = static_cast<float>(cam.pos.y - o.center.y);
+                const float ocz = static_cast<float>(cam.pos.z - o.center.z);
+                const float oc_len2 = ocx * ocx + ocy * ocy + ocz * ocz - static_cast<float>(o.bound_radius * o.bound_radius);
+
+                // Stage 1: tight contiguous float sphere cull (zero sqrt, zero push_back on 10 arrays!)
+                cand_idx_.clear();
+                for (int y = y0; y <= y1; ++y) {
+                    const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
+                    for (int x = x0; x <= x1; ++x) {
+                        const std::size_t pi = row + static_cast<std::size_t>(x);
+                        const float b = ocx * rdx_arr[pi] + ocy * rdy_arr[pi] + ocz * rdz_arr[pi];
+                        if ((b <= 0.0f || oc_len2 <= 0.0f) && (b * b >= oc_len2)) {
+                            cand_idx_.push_back(static_cast<std::uint32_t>(pi));
+                        }
+                    }
+                }
+                const std::size_t m = cand_idx_.size();
+                if (m == 0) continue;
+
+                // Stage 2: single reserve + raw-pointer sequential emit!
+                const std::size_t base = out.pix_idx.size();
+                const std::size_t new_sz = base + m;
+                out.pix_idx.resize(new_sz);
+                out.obj_idx.resize(new_sz);
+                out.t_lo.resize(new_sz);
+                out.t_hi.resize(new_sz);
+                out.shift_origin.resize(new_sz);
+                if (store_col_f32) {
+                    for (int k = 0; k < 5; ++k) out.col_f32[k].resize(new_sz);
+                } else {
+                    out.aos_f32.resize(new_sz * 5);
+                }
+
+                const Vec3 o_loc_d = o.rot.mul_transpose(cam.pos - o.center);
+                const float ox = static_cast<float>(o_loc_d.x);
+                const float oy = static_cast<float>(o_loc_d.y);
+                const float oz = static_cast<float>(o_loc_d.z);
+                const float m00 = static_cast<float>(o.rot.m[0][0]), m10 = static_cast<float>(o.rot.m[1][0]), m20 = static_cast<float>(o.rot.m[2][0]);
+                const float m01 = static_cast<float>(o.rot.m[0][1]), m11 = static_cast<float>(o.rot.m[1][1]), m21 = static_cast<float>(o.rot.m[2][1]);
+                const float m02 = static_cast<float>(o.rot.m[0][2]), m12 = static_cast<float>(o.rot.m[1][2]), m22 = static_cast<float>(o.rot.m[2][2]);
+                const float R2_minus_r2 = static_cast<float>(o.R * o.R - o.r * o.r);
+                const float k4R2 = static_cast<float>(4.0 * o.R * o.R);
+
+                std::size_t dst_i = base;
+                std::size_t* p_pix = out.pix_idx.data();
+                int* p_obj = out.obj_idx.data();
+                float* p_lo = out.t_lo.data();
+                float* p_hi = out.t_hi.data();
+                std::uint8_t* p_sh = out.shift_origin.data();
+                float* c0_p = store_col_f32 ? out.col_f32[0].data() : nullptr;
+                float* c1_p = store_col_f32 ? out.col_f32[1].data() : nullptr;
+                float* c2_p = store_col_f32 ? out.col_f32[2].data() : nullptr;
+                float* c3_p = store_col_f32 ? out.col_f32[3].data() : nullptr;
+                float* c4_p = store_col_f32 ? out.col_f32[4].data() : nullptr;
+                float* aos_p = store_col_f32 ? nullptr : out.aos_f32.data();
+
+                for (std::size_t ci = 0; ci < m; ++ci) {
+                    const std::size_t pi = cand_idx_[ci];
+                    const float rdx = rdx_arr[pi], rdy = rdy_arr[pi], rdz = rdz_arr[pi];
+                    const float b = ocx * rdx + ocy * rdy + ocz * rdz;
+                    const float sd = std::sqrt(std::max(0.0f, b * b - oc_len2));
+                    const float t0 = -b - sd;
+                    const float t1 = -b + sd;
+                    if (t1 < 1e-4f || t0 > 1e5f) continue;
+                    const float lo = (t0 > 1e-4f) ? t0 : 1e-4f;
+                    const float hi = (t1 < 1e5f) ? t1 : 1e5f;
+                    if (hi <= lo) continue;
+
+                    const float dx = m00 * rdx + m10 * rdy + m20 * rdz;
+                    const float dy = m01 * rdx + m11 * rdy + m21 * rdz;
+                    const float dz = m02 * rdx + m12 * rdy + m22 * rdz;
+                    build_torus_quartic_unit_f32(ox, oy, oz, dx, dy, dz, R2_minus_r2, k4R2, lo, hi, c32);
+
+                    p_pix[dst_i] = pi;
+                    p_obj[dst_i] = static_cast<int>(oi);
+                    p_lo[dst_i] = lo;
+                    p_hi[dst_i] = hi;
+                    p_sh[dst_i] = 1u;
+                    if (store_col_f32) {
+                        c0_p[dst_i] = c32[0];
+                        c1_p[dst_i] = c32[1];
+                        c2_p[dst_i] = c32[2];
+                        c3_p[dst_i] = c32[3];
+                        c4_p[dst_i] = c32[4];
+                    } else {
+                        float* dst5 = aos_p + dst_i * 5;
+                        dst5[0] = c32[0]; dst5[1] = c32[1]; dst5[2] = c32[2]; dst5[3] = c32[3]; dst5[4] = c32[4];
+                    }
+                    ++dst_i;
+                }
+                out.pix_idx.resize(dst_i);
+                out.obj_idx.resize(dst_i);
+                out.t_lo.resize(dst_i);
+                out.t_hi.resize(dst_i);
+                out.shift_origin.resize(dst_i);
+                if (store_col_f32) {
+                    for (int k = 0; k < 5; ++k) out.col_f32[k].resize(dst_i);
+                } else {
+                    out.aos_f32.resize(dst_i * 5);
+                }
+            }
+            out.n = out.pix_idx.size();
+            out.finalize_soa(D, store_col_f32, false, true);
+            return;
+        }
+
+        double coeffs[7];
+        for (std::size_t oi = 0; oi < objs.size(); ++oi) {
+            const auto& o = objs[oi];
+            int x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;
+            project_sphere_screen_box(
+                o.center, o.bound_radius, cam.pos, cam_fwd_, cam_right_, cam_up_,
+                half_w_, half_h_, W, H, x0, y0, x1, y1);
+            if (x0 > x1 || y0 > y1) continue;
+
+            const Vec3 o_loc = o.rot.mul_transpose(cam.pos - o.center);
+            const Vec3 oc = cam.pos - o.center;
+            const double oc_len2 = dot(oc, oc) - o.bound_radius * o.bound_radius;
+
+            for (int y = y0; y <= y1; ++y) {
+                const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
+                for (int x = x0; x <= x1; ++x) {
+                    const std::size_t pi = row + static_cast<std::size_t>(x);
+                    const Vec3& rd = primary_rd_[pi];
+                    const double b = dot(oc, rd);
+                    if (b > 0.0 && oc_len2 > 0.0) continue;
+                    const double disc = b * b - oc_len2;
+                    if (disc < 0.0) continue;
+                    const double sd = std::sqrt(disc);
+                    const double t0 = -b - sd;
+                    const double t1 = -b + sd;
+                    if (t1 < 1e-4 || t0 > 1e5) continue;
+                    const double lo = (t0 > 1e-4) ? t0 : 1e-4;
+                    const double hi = (t1 < 1e5) ? t1 : 1e5;
+                    if (hi <= lo) continue;
+
                     const Vec3 d_loc = o.rot.mul_transpose(rd);
                     if (o.shape == SurfaceShape::TORUS) {
                         build_torus_quartic_unit(o_loc, d_loc, o.R, o.r, lo, hi, o.shift_origin, coeffs);
@@ -836,161 +1310,766 @@ private:
                     } else {
                         build_taubin_heart_sextic_unit(o_loc, d_loc, lo, hi, coeffs);
                     }
-                    lb.pix.push_back(pix_map[r]);
-                    lb.obj.push_back(static_cast<int>(oi));
-                    lb.lo.push_back(lo);
-                    lb.hi.push_back(hi);
-                    lb.sh.push_back(o.shift_origin ? 1u : 0u);
-                    for (int k = 0; k < stride; ++k) lb.c.push_back(coeffs[k]);
+
+                    out.pix_idx.push_back(pi);
+                    out.obj_idx.push_back(static_cast<int>(oi));
+                    out.t_lo.push_back(static_cast<float>(lo));
+                    out.t_hi.push_back(static_cast<float>(hi));
+                    out.shift_origin.push_back(o.shift_origin ? 1u : 0u);
+                    if (store_col_f64) {
+                        for (int k = 0; k <= D; ++k) out.col_f64[k].push_back(coeffs[k]);
+                    }
+                    if (store_aos_f32) {
+                        for (int k = 0; k <= D; ++k) out.aos_f32.push_back(static_cast<float>(coeffs[k]));
+                    } else if (store_aos_f64) {
+                        for (int k = 0; k <= D; ++k) out.aos_f64.push_back(coeffs[k]);
+                    }
                 }
             }
         }
-
-        std::size_t total = 0;
-        for (const auto& lb : tls) total += lb.pix.size();
-        out.n = total;
-        out.pix_idx.reserve(total);
-        out.obj_idx.reserve(total);
-        out.t_lo.reserve(total);
-        out.t_hi.reserve(total);
-        out.shift_origin.reserve(total);
-        std::vector<double> raw_aos;
-        raw_aos.reserve(total * static_cast<std::size_t>(stride));
-
-        for (const auto& lb : tls) {
-            out.pix_idx.insert(out.pix_idx.end(), lb.pix.begin(), lb.pix.end());
-            out.obj_idx.insert(out.obj_idx.end(), lb.obj.begin(), lb.obj.end());
-            out.t_lo.insert(out.t_lo.end(), lb.lo.begin(), lb.lo.end());
-            out.t_hi.insert(out.t_hi.end(), lb.hi.begin(), lb.hi.end());
-            out.shift_origin.insert(out.shift_origin.end(), lb.sh.begin(), lb.sh.end());
-            raw_aos.insert(raw_aos.end(), lb.c.begin(), lb.c.end());
-        }
-
-        if (total > 0) {
-            pack_poly_batch_buffers(D, out, raw_aos);
-        }
+        out.n = out.pix_idx.size();
+        out.finalize_soa(D, want_soa && !want_f64, (want_soa && want_f64) || need_f64_oracle, false);
     }
 
-    void draw_hud(
-        const ShowcaseConfig& cfg,
-        const RenderResult& res,
-        std::uint32_t* fb, int W, int H, int split_x) const {
-        char buf[256];
+    // Ultra-fast per-object shadow batch builder (2-stage SoA float cull + single-reserve raw-pointer emit!):
+    void build_shadow_batch_fast(
+        int W, int H, int D, const std::vector<SceneObject>& objs, const Camera& cam,
+        const Vec3& light_dir, bool want_soa, bool want_f64, PolyBatchSingle& out) {
+        out.clear_all(D);
+        const bool fast_f32_torus = (!want_f64 && D == 4 && !objs.empty() && objs[0].shape == SurfaceShape::TORUS);
+        const bool store_col_f32 = fast_f32_torus && want_soa;
+        const bool store_col_f64 = (!fast_f32_torus) && want_soa;
+        const bool store_aos_f32 = (!want_soa && !want_f64);
+        const bool store_aos_f64 = (!want_soa && want_f64);
 
-        // Top Title Bar
-        fill_rect_alpha(fb, W, H, 0, 0, W, 34, 10, 14, 22, 215);
-        std::snprintf(buf, sizeof(buf), "POLYPP REAL-TIME ANALYTICAL RAY-TRACING SHOWCASE  |  %s",
-                      preset_name(cfg.preset));
-        draw_text(fb, W, H, 14, 10, 2, buf, 235, 244, 255);
+        const float lx = static_cast<float>(light_dir.x);
+        const float ly = static_cast<float>(light_dir.y);
+        const float lz = static_cast<float>(light_dir.z);
+        const double floor_y = -1.35;
+        const double inv_ly = 1.0 / light_dir.y;
 
-        // Left & Right Solver Cards (auto-sized cleanly with zero text overflow!)
-        const int card_w = std::min(460, W / 2 - 150);
-        const int card_h = cfg.diff_microscope ? 98 : 78;
-        fill_rect_alpha(fb, W, H, 12, 42, card_w, card_h, 14, 14, 22, 220);
-        draw_rect_border(fb, W, H, 12, 42, card_w, card_h, 240, 88, 72, 235);
-        draw_text(fb, W, H, 22, 50, 1, std::string("LEFT: ") + solver_name(cfg.left_solver), 255, 130, 110);
+        const std::size_t n_hits = hit_pixels_.size();
+        const float* ro_x = hit_ro_x_.data();
+        const float* ro_y = hit_ro_y_.data();
+        const float* ro_z = hit_ro_z_.data();
 
-        const double l_ms = std::max(0.001, res.left.solver_kernel_ms);
-        const double l_fps = 1000.0 / std::max(0.01, res.left.solver_wall_ms);
-        const double l_mrays = (static_cast<double>(res.left.rays_tested) / (l_ms * 1e-3)) / 1e6;
-        std::snprintf(buf, sizeof(buf), "SOLVER: %5.2f MS | %6.1f FPS",
-                      res.left.solver_wall_ms, l_fps);
-        draw_text(fb, W, H, 22, 68, 2, buf, 245, 245, 250);
-        std::snprintf(buf, sizeof(buf), "THROUGHPUT: %7.2f M RAYS/S (%zu RAYS)",
-                      l_mrays, res.left.rays_tested);
-        draw_text(fb, W, H, 22, 92, 1, buf, 185, 200, 220);
+        float c32[5];
+        double coeffs[7];
 
-        if (cfg.diff_microscope) {
-            std::snprintf(buf, sizeof(buf), "HOLES: %zu  |  GHOSTS: %zu  |  BANDING: %zu",
-                          res.left.false_miss_pixels, res.left.false_hit_pixels, res.left.high_err_pixels);
-            draw_text(fb, W, H, 22, 112, 1, buf, 255, 95, 105);
-        }
+        for (std::size_t oi = 0; oi < objs.size(); ++oi) {
+            const auto& o = objs[oi];
+            const Vec3 d_loc_d = o.rot.mul_transpose(light_dir);
+            const float dlx = static_cast<float>(d_loc_d.x);
+            const float dly = static_cast<float>(d_loc_d.y);
+            const float dlz = static_cast<float>(d_loc_d.z);
+            const float cx = static_cast<float>(o.center.x);
+            const float cy = static_cast<float>(o.center.y);
+            const float cz = static_cast<float>(o.center.z);
+            const float rad = static_cast<float>(o.bound_radius);
+            const float rad2 = rad * rad;
+            const float m00 = static_cast<float>(o.rot.m[0][0]), m10 = static_cast<float>(o.rot.m[1][0]), m20 = static_cast<float>(o.rot.m[2][0]);
+            const float m01 = static_cast<float>(o.rot.m[0][1]), m11 = static_cast<float>(o.rot.m[1][1]), m21 = static_cast<float>(o.rot.m[2][1]);
+            const float m02 = static_cast<float>(o.rot.m[0][2]), m12 = static_cast<float>(o.rot.m[1][2]), m22 = static_cast<float>(o.rot.m[2][2]);
+            const float R2_minus_r2 = static_cast<float>(o.R * o.R - o.r * o.r);
+            const float k4R2 = static_cast<float>(4.0 * o.R * o.R);
 
-        const int rx = W - card_w - 12;
-        fill_rect_alpha(fb, W, H, rx, 42, card_w, card_h, 12, 24, 22, 220);
-        draw_rect_border(fb, W, H, rx, 42, card_w, card_h, 48, 225, 155, 235);
-        draw_text(fb, W, H, rx + 10, 50, 1, std::string("RIGHT: ") + solver_name(cfg.right_solver), 80, 245, 185);
-
-        const double r_ms = std::max(0.001, res.right.solver_kernel_ms);
-        const double r_fps = 1000.0 / std::max(0.01, res.right.solver_kernel_ms);
-        const double r_mrays = (static_cast<double>(res.right.rays_tested) / (r_ms * 1e-3)) / 1e6;
-        if (std::fabs(res.right.solver_wall_ms - res.right.solver_kernel_ms) > 0.25) {
-            std::snprintf(buf, sizeof(buf), "GPU: %5.2f MS | E2E: %5.2f MS",
-                          res.right.solver_kernel_ms, res.right.solver_wall_ms);
-        } else {
-            std::snprintf(buf, sizeof(buf), "SOLVER: %5.2f MS | %6.1f FPS",
-                          res.right.solver_kernel_ms, r_fps);
-        }
-        draw_text(fb, W, H, rx + 10, 68, 2, buf, 245, 255, 250);
-        if (r_mrays >= 1000.0) {
-            std::snprintf(buf, sizeof(buf), "THROUGHPUT: %6.2f B RAYS/S (%zu RAYS)",
-                          r_mrays / 1000.0, res.right.rays_tested);
-        } else {
-            std::snprintf(buf, sizeof(buf), "THROUGHPUT: %7.2f M RAYS/S (%zu RAYS)",
-                          r_mrays, res.right.rays_tested);
-        }
-        draw_text(fb, W, H, rx + 10, 92, 1, buf, 185, 225, 210);
-
-        if (cfg.diff_microscope) {
-            std::snprintf(buf, sizeof(buf), "HOLES: %zu  |  GHOSTS: %zu  |  BANDING: %zu",
-                          res.right.false_miss_pixels, res.right.false_hit_pixels, res.right.high_err_pixels);
-            draw_text(fb, W, H, rx + 10, 112, 1, buf, 100, 255, 165);
-        }
-
-        // Center Speedup / Precision Winner Pill
-        const double speedup = l_ms / r_ms;
-        const int pill_w = 280;
-        const int pill_x = (W - pill_w) / 2;
-        if (W >= 1040) {
-            fill_rect_alpha(fb, W, H, pill_x, 42, pill_w, 48, 12, 36, 28, 230);
-            draw_rect_border(fb, W, H, pill_x, 42, pill_w, 48, 70, 245, 175, 240);
-            if (cfg.diff_microscope && res.left.false_miss_pixels > res.right.false_miss_pixels) {
-                if (res.right.false_miss_pixels == 0) {
-                    std::snprintf(buf, sizeof(buf), "0 HOLES (VS %zu)", res.left.false_miss_pixels);
-                } else {
-                    const double ratio = static_cast<double>(res.left.false_miss_pixels) /
-                                         static_cast<double>(res.right.false_miss_pixels);
-                    std::snprintf(buf, sizeof(buf), "%4.1fX FEWER HOLES", ratio);
+            // 1) Floor shadow pixels inside THIS object's 2D screen-projected shadow disk (2-stage cull + raw-pointer emit!)
+            const double dy = o.center.y - floor_y;
+            if (dy + o.bound_radius > 0.0) {
+                const double s = dy * inv_ly;
+                const Vec3 sh_center = {o.center.x - light_dir.x * s, floor_y, o.center.z - light_dir.z * s};
+                const double sh_rad = o.bound_radius * inv_ly + 0.15;
+                int x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;
+                project_sphere_screen_box(
+                    sh_center, sh_rad, cam.pos, cam_fwd_, cam_right_, cam_up_,
+                    half_w_, half_h_, W, H, x0, y0, x1, y1);
+                cand_idx_.clear();
+                for (int y = y0; y <= y1; ++y) {
+                    const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
+                    for (int x = x0; x <= x1; ++x) {
+                        const std::size_t pi = row + static_cast<std::size_t>(x);
+                        if (!has_floor_pix_[pi] || primary_obj_[pi] >= 0) continue;
+                        const Vec3f pf = floor_pos_full_[pi];
+                        const float rcx = pf.x - cx, rcy = pf.y - cy, rcz = pf.z - cz;
+                        const float b = rcx * lx + rcy * ly + rcz * lz;
+                        const float c = rcx * rcx + rcy * rcy + rcz * rcz - rad2;
+                        if ((b <= 0.0f || c <= 0.0f) && (b * b >= c)) {
+                            cand_idx_.push_back(static_cast<std::uint32_t>(pi));
+                        }
+                    }
                 }
-                const int tw = static_cast<int>(std::strlen(buf)) * 12;
-                draw_text(fb, W, H, pill_x + std::max(8, (pill_w - tw) / 2), 49, 2, buf, 110, 255, 180);
-                std::snprintf(buf, sizeof(buf), "SPEED: %5.1fX FASTER", speedup);
-                draw_text(fb, W, H, pill_x + 76, 72, 1, buf, 210, 245, 230);
+                const std::size_t m_fl = cand_idx_.size();
+                if (m_fl > 0 && fast_f32_torus) {
+                    const std::size_t base = out.pix_idx.size();
+                    const std::size_t new_sz = base + m_fl;
+                    out.pix_idx.resize(new_sz); out.obj_idx.resize(new_sz);
+                    out.t_lo.resize(new_sz); out.t_hi.resize(new_sz); out.shift_origin.resize(new_sz);
+                    if (store_col_f32) { for (int k = 0; k < 5; ++k) out.col_f32[k].resize(new_sz); }
+                    else { out.aos_f32.resize(new_sz * 5); }
+
+                    std::size_t dst_i = base;
+                    std::size_t* p_pix = out.pix_idx.data();
+                    int* p_obj = out.obj_idx.data();
+                    float* p_lo = out.t_lo.data(); float* p_hi = out.t_hi.data();
+                    std::uint8_t* p_sh = out.shift_origin.data();
+                    float* c0_p = store_col_f32 ? out.col_f32[0].data() : nullptr;
+                    float* c1_p = store_col_f32 ? out.col_f32[1].data() : nullptr;
+                    float* c2_p = store_col_f32 ? out.col_f32[2].data() : nullptr;
+                    float* c3_p = store_col_f32 ? out.col_f32[3].data() : nullptr;
+                    float* c4_p = store_col_f32 ? out.col_f32[4].data() : nullptr;
+                    float* aos_p = store_col_f32 ? nullptr : out.aos_f32.data();
+
+                    for (std::size_t ci = 0; ci < m_fl; ++ci) {
+                        const std::size_t pi = cand_idx_[ci];
+                        const Vec3f pf = floor_pos_full_[pi];
+                        const float rcx = pf.x - cx, rcy = pf.y - cy, rcz = pf.z - cz;
+                        const float b = rcx * lx + rcy * ly + rcz * lz;
+                        const float c = rcx * rcx + rcy * rcy + rcz * rcz - rad2;
+                        const float sd = std::sqrt(std::max(0.0f, b * b - c));
+                        const float t0 = -b - sd, t1 = -b + sd;
+                        if (t1 < 1e-4f || t0 > 40.0f) continue;
+                        const float lo = (t0 > 1e-4f) ? t0 : 1e-4f;
+                        const float hi = (t1 < 40.0f) ? t1 : 40.0f;
+                        if (hi <= lo) continue;
+                        const float ox = m00 * rcx + m10 * rcy + m20 * rcz;
+                        const float oy = m01 * rcx + m11 * rcy + m21 * rcz;
+                        const float oz = m02 * rcx + m12 * rcy + m22 * rcz;
+                        build_torus_quartic_unit_f32(ox, oy, oz, dlx, dly, dlz, R2_minus_r2, k4R2, lo, hi, c32);
+                        p_pix[dst_i] = pi; p_obj[dst_i] = static_cast<int>(oi);
+                        p_lo[dst_i] = lo; p_hi[dst_i] = hi; p_sh[dst_i] = 1u;
+                        if (store_col_f32) {
+                            c0_p[dst_i] = c32[0]; c1_p[dst_i] = c32[1]; c2_p[dst_i] = c32[2];
+                            c3_p[dst_i] = c32[3]; c4_p[dst_i] = c32[4];
+                        } else {
+                            float* d5 = aos_p + dst_i * 5;
+                            d5[0] = c32[0]; d5[1] = c32[1]; d5[2] = c32[2]; d5[3] = c32[3]; d5[4] = c32[4];
+                        }
+                        ++dst_i;
+                    }
+                    out.pix_idx.resize(dst_i); out.obj_idx.resize(dst_i);
+                    out.t_lo.resize(dst_i); out.t_hi.resize(dst_i); out.shift_origin.resize(dst_i);
+                    if (store_col_f32) { for (int k = 0; k < 5; ++k) out.col_f32[k].resize(dst_i); }
+                    else { out.aos_f32.resize(dst_i * 5); }
+                } else if (m_fl > 0) {
+                    for (std::uint32_t pi : cand_idx_) {
+                        const Vec3f pf = floor_pos_full_[pi];
+                        float lo = 0.0f, hi = 0.0f;
+                        if (!intersect_bounding_sphere_f32(pf.x, pf.y, pf.z, lx, ly, lz, cx, cy, cz, rad2, 1e-4f, 40.0f, lo, hi)) continue;
+                        const Vec3 o_loc = o.rot.mul_transpose(Vec3{pf.x, pf.y, pf.z} - o.center);
+                        if (o.shape == SurfaceShape::TORUS) build_torus_quartic_unit(o_loc, d_loc_d, o.R, o.r, lo, hi, true, coeffs);
+                        else if (o.shape == SurfaceShape::SEXTIC_STAR) build_sextic_star_unit(o_loc, d_loc_d, lo, hi, coeffs);
+                        else build_taubin_heart_sextic_unit(o_loc, d_loc_d, lo, hi, coeffs);
+                        out.pix_idx.push_back(pi); out.obj_idx.push_back(static_cast<int>(oi));
+                        out.t_lo.push_back(lo); out.t_hi.push_back(hi); out.shift_origin.push_back(1u);
+                        if (store_col_f64) { for (int k = 0; k <= D; ++k) out.col_f64[k].push_back(coeffs[k]); }
+                        if (store_aos_f32) { for (int k = 0; k <= D; ++k) out.aos_f32.push_back(static_cast<float>(coeffs[k])); }
+                        else if (store_aos_f64) { for (int k = 0; k <= D; ++k) out.aos_f64.push_back(coeffs[k]); }
+                    }
+                }
+            }
+
+            // 2) Surface-to-surface shadows: tight AVX2-friendly SoA float cull + raw-pointer emit!
+            cand_idx_.clear();
+            const float y_max = cy + rad;
+            for (std::size_t k = 0; k < n_hits; ++k) {
+                const float ry = ro_y[k];
+                if (ry > y_max) continue;
+                const float rcx = ro_x[k] - cx;
+                const float rcy = ry - cy;
+                const float rcz = ro_z[k] - cz;
+                const float b = rcx * lx + rcy * ly + rcz * lz;
+                const float c = rcx * rcx + rcy * rcy + rcz * rcz - rad2;
+                if ((b <= 0.0f || c <= 0.0f) && (b * b >= c)) {
+                    cand_idx_.push_back(static_cast<std::uint32_t>(k));
+                }
+            }
+            const std::size_t m_sf = cand_idx_.size();
+            if (m_sf > 0 && fast_f32_torus) {
+                const std::size_t base = out.pix_idx.size();
+                const std::size_t new_sz = base + m_sf;
+                out.pix_idx.resize(new_sz); out.obj_idx.resize(new_sz);
+                out.t_lo.resize(new_sz); out.t_hi.resize(new_sz); out.shift_origin.resize(new_sz);
+                if (store_col_f32) { for (int k = 0; k < 5; ++k) out.col_f32[k].resize(new_sz); }
+                else { out.aos_f32.resize(new_sz * 5); }
+
+                std::size_t dst_i = base;
+                std::size_t* p_pix = out.pix_idx.data();
+                int* p_obj = out.obj_idx.data();
+                float* p_lo = out.t_lo.data(); float* p_hi = out.t_hi.data();
+                std::uint8_t* p_sh = out.shift_origin.data();
+                float* c0_p = store_col_f32 ? out.col_f32[0].data() : nullptr;
+                float* c1_p = store_col_f32 ? out.col_f32[1].data() : nullptr;
+                float* c2_p = store_col_f32 ? out.col_f32[2].data() : nullptr;
+                float* c3_p = store_col_f32 ? out.col_f32[3].data() : nullptr;
+                float* c4_p = store_col_f32 ? out.col_f32[4].data() : nullptr;
+                float* aos_p = store_col_f32 ? nullptr : out.aos_f32.data();
+
+                for (std::size_t ci = 0; ci < m_sf; ++ci) {
+                    const std::size_t k = cand_idx_[ci];
+                    const float rcx = ro_x[k] - cx, rcy = ro_y[k] - cy, rcz = ro_z[k] - cz;
+                    const float b = rcx * lx + rcy * ly + rcz * lz;
+                    const float c = rcx * rcx + rcy * rcy + rcz * rcz - rad2;
+                    const float sd = std::sqrt(std::max(0.0f, b * b - c));
+                    const float t0 = -b - sd, t1 = -b + sd;
+                    if (t1 < 1e-4f || t0 > 40.0f) continue;
+                    const float lo = (t0 > 1e-4f) ? t0 : 1e-4f;
+                    const float hi = (t1 < 40.0f) ? t1 : 40.0f;
+                    if (hi <= lo) continue;
+                    const float ox = m00 * rcx + m10 * rcy + m20 * rcz;
+                    const float oy = m01 * rcx + m11 * rcy + m21 * rcz;
+                    const float oz = m02 * rcx + m12 * rcy + m22 * rcz;
+                    build_torus_quartic_unit_f32(ox, oy, oz, dlx, dly, dlz, R2_minus_r2, k4R2, lo, hi, c32);
+                    p_pix[dst_i] = hit_pixels_[k]; p_obj[dst_i] = static_cast<int>(oi);
+                    p_lo[dst_i] = lo; p_hi[dst_i] = hi; p_sh[dst_i] = 1u;
+                    if (store_col_f32) {
+                        c0_p[dst_i] = c32[0]; c1_p[dst_i] = c32[1]; c2_p[dst_i] = c32[2];
+                        c3_p[dst_i] = c32[3]; c4_p[dst_i] = c32[4];
+                    } else {
+                        float* d5 = aos_p + dst_i * 5;
+                        d5[0] = c32[0]; d5[1] = c32[1]; d5[2] = c32[2]; d5[3] = c32[3]; d5[4] = c32[4];
+                    }
+                    ++dst_i;
+                }
+                out.pix_idx.resize(dst_i); out.obj_idx.resize(dst_i);
+                out.t_lo.resize(dst_i); out.t_hi.resize(dst_i); out.shift_origin.resize(dst_i);
+                if (store_col_f32) { for (int k = 0; k < 5; ++k) out.col_f32[k].resize(dst_i); }
+                else { out.aos_f32.resize(dst_i * 5); }
+            } else if (m_sf > 0) {
+                for (std::uint32_t k : cand_idx_) {
+                    float lo = 0.0f, hi = 0.0f;
+                    if (!intersect_bounding_sphere_f32(ro_x[k], ro_y[k], ro_z[k], lx, ly, lz, cx, cy, cz, rad2, 1e-4f, 40.0f, lo, hi)) continue;
+                    const Vec3 o_loc = o.rot.mul_transpose(Vec3{ro_x[k], ro_y[k], ro_z[k]} - o.center);
+                    if (o.shape == SurfaceShape::TORUS) build_torus_quartic_unit(o_loc, d_loc_d, o.R, o.r, lo, hi, true, coeffs);
+                    else if (o.shape == SurfaceShape::SEXTIC_STAR) build_sextic_star_unit(o_loc, d_loc_d, lo, hi, coeffs);
+                    else build_taubin_heart_sextic_unit(o_loc, d_loc_d, lo, hi, coeffs);
+                    out.pix_idx.push_back(hit_pixels_[k]); out.obj_idx.push_back(static_cast<int>(oi));
+                    out.t_lo.push_back(lo); out.t_hi.push_back(hi); out.shift_origin.push_back(1u);
+                    if (store_col_f64) { for (int j = 0; j <= D; ++j) out.col_f64[j].push_back(coeffs[j]); }
+                    if (store_aos_f32) { for (int j = 0; j <= D; ++j) out.aos_f32.push_back(static_cast<float>(coeffs[j])); }
+                    else if (store_aos_f64) { for (int j = 0; j <= D; ++j) out.aos_f64.push_back(coeffs[j]); }
+                }
+            }
+        }
+        out.n = out.pix_idx.size();
+        out.finalize_soa(D, want_soa && !want_f64, want_soa && want_f64, store_col_f32);
+    }
+
+    // Ultra-fast 2-stage SoA float AVX2 ray batch builder (raw-pointer emit; shared by reflections + glass transmission!)
+    void build_ray_batch_fast(
+        int D, const std::vector<SceneObject>& objs,
+        const std::vector<float>& ro_xv, const std::vector<float>& ro_yv, const std::vector<float>& ro_zv,
+        const std::vector<float>& rd_xv, const std::vector<float>& rd_yv, const std::vector<float>& rd_zv,
+        const std::vector<std::size_t>& pix_map,
+        float t_min, float t_max,
+        bool want_soa, bool want_f64, PolyBatchSingle& out) {
+        out.clear_all(D);
+        const bool fast_f32_torus = (!want_f64 && D == 4 && !objs.empty() && objs[0].shape == SurfaceShape::TORUS);
+        const bool store_col_f32 = fast_f32_torus && want_soa;
+        const bool store_col_f64 = (!fast_f32_torus) && want_soa;
+        const bool store_aos_f32 = (!want_soa && !want_f64);
+        const bool store_aos_f64 = (!want_soa && want_f64);
+
+        const std::size_t n_rays = pix_map.size();
+        const float* ro_x = ro_xv.data();
+        const float* ro_y = ro_yv.data();
+        const float* ro_z = ro_zv.data();
+        const float* rd_x = rd_xv.data();
+        const float* rd_y = rd_yv.data();
+        const float* rd_z = rd_zv.data();
+
+        float c32[5];
+        double coeffs[7];
+        for (std::size_t oi = 0; oi < objs.size(); ++oi) {
+            const auto& o = objs[oi];
+            const float cx = static_cast<float>(o.center.x);
+            const float cy = static_cast<float>(o.center.y);
+            const float cz = static_cast<float>(o.center.z);
+            const float rad2 = static_cast<float>(o.bound_radius * o.bound_radius);
+
+            // Stage 1: pure contiguous float SoA sphere cull (zero sqrt!)
+            cand_idx_.clear();
+            for (std::size_t r = 0; r < n_rays; ++r) {
+                const float rx = ro_x[r] - cx;
+                const float ry = ro_y[r] - cy;
+                const float rz = ro_z[r] - cz;
+                const float b = rx * rd_x[r] + ry * rd_y[r] + rz * rd_z[r];
+                const float c = rx * rx + ry * ry + rz * rz - rad2;
+                if ((b <= 0.0f || c <= 0.0f) && (b * b >= c)) {
+                    cand_idx_.push_back(static_cast<std::uint32_t>(r));
+                }
+            }
+            const std::size_t m = cand_idx_.size();
+            if (m == 0) continue;
+
+            const float m00 = static_cast<float>(o.rot.m[0][0]), m10 = static_cast<float>(o.rot.m[1][0]), m20 = static_cast<float>(o.rot.m[2][0]);
+            const float m01 = static_cast<float>(o.rot.m[0][1]), m11 = static_cast<float>(o.rot.m[1][1]), m21 = static_cast<float>(o.rot.m[2][1]);
+            const float m02 = static_cast<float>(o.rot.m[0][2]), m12 = static_cast<float>(o.rot.m[1][2]), m22 = static_cast<float>(o.rot.m[2][2]);
+            const float R2_minus_r2 = static_cast<float>(o.R * o.R - o.r * o.r);
+            const float k4R2 = static_cast<float>(4.0 * o.R * o.R);
+
+            // Stage 2: single-reserve raw-pointer sequential emit!
+            if (fast_f32_torus) {
+                const std::size_t base = out.pix_idx.size();
+                const std::size_t new_sz = base + m;
+                out.pix_idx.resize(new_sz); out.obj_idx.resize(new_sz);
+                out.t_lo.resize(new_sz); out.t_hi.resize(new_sz); out.shift_origin.resize(new_sz);
+                if (store_col_f32) { for (int k = 0; k < 5; ++k) out.col_f32[k].resize(new_sz); }
+                else { out.aos_f32.resize(new_sz * 5); }
+
+                std::size_t dst_i = base;
+                std::size_t* p_pix = out.pix_idx.data();
+                int* p_obj = out.obj_idx.data();
+                float* p_lo = out.t_lo.data(); float* p_hi = out.t_hi.data();
+                std::uint8_t* p_sh = out.shift_origin.data();
+                float* c0_p = store_col_f32 ? out.col_f32[0].data() : nullptr;
+                float* c1_p = store_col_f32 ? out.col_f32[1].data() : nullptr;
+                float* c2_p = store_col_f32 ? out.col_f32[2].data() : nullptr;
+                float* c3_p = store_col_f32 ? out.col_f32[3].data() : nullptr;
+                float* c4_p = store_col_f32 ? out.col_f32[4].data() : nullptr;
+                float* aos_p = store_col_f32 ? nullptr : out.aos_f32.data();
+
+                for (std::size_t ci = 0; ci < m; ++ci) {
+                    const std::size_t r = cand_idx_[ci];
+                    const float rx = ro_x[r] - cx, ry = ro_y[r] - cy, rz = ro_z[r] - cz;
+                    const float rdx = rd_x[r], rdy = rd_y[r], rdz = rd_z[r];
+                    const float b = rx * rdx + ry * rdy + rz * rdz;
+                    const float c = rx * rx + ry * ry + rz * rz - rad2;
+                    const float sd = std::sqrt(std::max(0.0f, b * b - c));
+                    const float t0 = -b - sd, t1 = -b + sd;
+                    if (t1 < t_min || t0 > t_max) continue;
+                    const float lo = (t0 > t_min) ? t0 : t_min;
+                    const float hi = (t1 < t_max) ? t1 : t_max;
+                    if (hi <= lo) continue;
+
+                    const float ox = m00 * rx + m10 * ry + m20 * rz;
+                    const float oy = m01 * rx + m11 * ry + m21 * rz;
+                    const float oz = m02 * rx + m12 * ry + m22 * rz;
+                    const float dx = m00 * rdx + m10 * rdy + m20 * rdz;
+                    const float dy = m01 * rdx + m11 * rdy + m21 * rdz;
+                    const float dz = m02 * rdx + m12 * rdy + m22 * rdz;
+                    build_torus_quartic_unit_f32(ox, oy, oz, dx, dy, dz, R2_minus_r2, k4R2, lo, hi, c32);
+
+                    p_pix[dst_i] = pix_map[r]; p_obj[dst_i] = static_cast<int>(oi);
+                    p_lo[dst_i] = lo; p_hi[dst_i] = hi; p_sh[dst_i] = 1u;
+                    if (store_col_f32) {
+                        c0_p[dst_i] = c32[0]; c1_p[dst_i] = c32[1]; c2_p[dst_i] = c32[2];
+                        c3_p[dst_i] = c32[3]; c4_p[dst_i] = c32[4];
+                    } else {
+                        float* d5 = aos_p + dst_i * 5;
+                        d5[0] = c32[0]; d5[1] = c32[1]; d5[2] = c32[2]; d5[3] = c32[3]; d5[4] = c32[4];
+                    }
+                    ++dst_i;
+                }
+                out.pix_idx.resize(dst_i); out.obj_idx.resize(dst_i);
+                out.t_lo.resize(dst_i); out.t_hi.resize(dst_i); out.shift_origin.resize(dst_i);
+                if (store_col_f32) { for (int k = 0; k < 5; ++k) out.col_f32[k].resize(dst_i); }
+                else { out.aos_f32.resize(dst_i * 5); }
             } else {
-                std::snprintf(buf, sizeof(buf), "POLYPP: %5.1fX FASTER", speedup);
-                const int tw = static_cast<int>(std::strlen(buf)) * 12;
-                draw_text(fb, W, H, pill_x + std::max(8, (pill_w - tw) / 2), 59, 2, buf, 100, 255, 180);
+                for (std::size_t ci = 0; ci < m; ++ci) {
+                    const std::size_t r = cand_idx_[ci];
+                    const float rx = ro_x[r] - cx, ry = ro_y[r] - cy, rz = ro_z[r] - cz;
+                    const float rdx = rd_x[r], rdy = rd_y[r], rdz = rd_z[r];
+                    const float b = rx * rdx + ry * rdy + rz * rdz;
+                    const float c = rx * rx + ry * ry + rz * rz - rad2;
+                    const float sd = std::sqrt(std::max(0.0f, b * b - c));
+                    const float t0 = -b - sd, t1 = -b + sd;
+                    if (t1 < t_min || t0 > t_max) continue;
+                    const float lo = (t0 > t_min) ? t0 : t_min;
+                    const float hi = (t1 < t_max) ? t1 : t_max;
+                    if (hi <= lo) continue;
+
+                    const Vec3 o_loc = o.rot.mul_transpose(Vec3{rx, ry, rz});
+                    const Vec3 d_loc = o.rot.mul_transpose(Vec3{rdx, rdy, rdz});
+                    if (o.shape == SurfaceShape::TORUS) build_torus_quartic_unit(o_loc, d_loc, o.R, o.r, lo, hi, true, coeffs);
+                    else if (o.shape == SurfaceShape::SEXTIC_STAR) build_sextic_star_unit(o_loc, d_loc, lo, hi, coeffs);
+                    else build_taubin_heart_sextic_unit(o_loc, d_loc, lo, hi, coeffs);
+                    out.pix_idx.push_back(pix_map[r]); out.obj_idx.push_back(static_cast<int>(oi));
+                    out.t_lo.push_back(lo); out.t_hi.push_back(hi); out.shift_origin.push_back(1u);
+                    if (store_col_f64) { for (int k = 0; k <= D; ++k) out.col_f64[k].push_back(coeffs[k]); }
+                    if (store_aos_f32) { for (int k = 0; k <= D; ++k) out.aos_f32.push_back(static_cast<float>(coeffs[k])); }
+                    else if (store_aos_f64) { for (int k = 0; k <= D; ++k) out.aos_f64.push_back(coeffs[k]); }
+                }
             }
         }
-
-        // Bottom Controls & Rolling Frame-Time Sparkline
-        fill_rect_alpha(fb, W, H, 0, H - 42, W, 42, 10, 14, 22, 220);
-        std::string mode_tag = cfg.diff_microscope ? "[DIFF MICROSCOPE: RED=HOLE MAGENTA=GHOST YELLOW=ERR]"
-                                                   : (cfg.stage_heatmap ? "[STAGE HEATMAP: BLUE=STAGE1-MISS CYAN=HIT GOLD=MULTI]"
-                                                                        : "[1-5] PRESETS  [L/R] SOLVERS  [M] DIFF MICROSCOPE  [H] HEATMAP  [TAB] FULL  [DRAG] WIPE  [S] PNG");
-        draw_text(fb, W, H, 14, H - 28, 1, mode_tag, 200, 216, 236);
-
-        // Mini sparkline on bottom-right (solver ms)
-        if (left_ms_hist_.size() >= 2 && W >= 800) {
-            const int gx = W - 160, gy = H - 36, gw = 148, gh = 30;
-            fill_rect_alpha(fb, W, H, gx, gy, gw, gh, 20, 26, 38, 220);
-            draw_rect_border(fb, W, H, gx, gy, gw, gh, 70, 86, 112, 180);
-            double max_v = 1.0;
-            for (double v : left_ms_hist_) max_v = std::max(max_v, v);
-            for (double v : right_ms_hist_) max_v = std::max(max_v, v);
-            for (std::size_t i = 1; i < left_ms_hist_.size(); ++i) {
-                const int x0 = gx + 2 + static_cast<int>((i - 1) * (gw - 4) / 140);
-                const int x1 = gx + 2 + static_cast<int>(i * (gw - 4) / 140);
-                const int ly0 = gy + gh - 2 - static_cast<int>((left_ms_hist_[i - 1] / max_v) * (gh - 4));
-                const int ly1 = gy + gh - 2 - static_cast<int>((left_ms_hist_[i] / max_v) * (gh - 4));
-                const int ry0 = gy + gh - 2 - static_cast<int>((right_ms_hist_[i - 1] / max_v) * (gh - 4));
-                const int ry1 = gy + gh - 2 - static_cast<int>((right_ms_hist_[i] / max_v) * (gh - 4));
-                draw_line(fb, W, H, x0, ly0, x1, ly1, 250, 95, 85);
-                draw_line(fb, W, H, x0, ry0, x1, ry1, 70, 245, 165);
-            }
-        }
-        (void)split_x;
+        out.n = out.pix_idx.size();
+        out.finalize_soa(D, want_soa && !want_f64, want_soa && want_f64, store_col_f32);
     }
+
+    // Pass G1: Direct O(N_glass) internal-exit quartic builder (ZERO 15-object search -> <0.8ms build, 100% pure polynomial solve!)
+    void build_glass_internal_exit_batch(
+        int D, const std::vector<SceneObject>& objs,
+        bool want_soa, bool want_f64, PolyBatchSingle& out) {
+        out.clear_all(D);
+        const std::size_t n_glass = glass_k_.size();
+        if (n_glass == 0) return;
+
+        const bool fast_f32_torus = (!want_f64 && D == 4);
+        const bool store_col_f32 = fast_f32_torus && want_soa;
+        const bool store_col_f64 = (!fast_f32_torus) && want_soa;
+        const bool store_aos_f32 = (!want_soa && !want_f64);
+        const bool store_aos_f64 = (!want_soa && want_f64);
+
+        out.pix_idx.resize(n_glass);
+        out.obj_idx.resize(n_glass);
+        out.t_lo.resize(n_glass);
+        out.t_hi.resize(n_glass);
+        out.shift_origin.resize(n_glass);
+        if (store_col_f32) { for (int k = 0; k < 5; ++k) out.col_f32[k].resize(n_glass); }
+        else if (fast_f32_torus) { out.aos_f32.resize(n_glass * 5); }
+
+        std::size_t dst_i = 0;
+        float c32[5];
+        double coeffs[7];
+
+        for (std::size_t gi = 0; gi < n_glass; ++gi) {
+            const std::size_t k = glass_k_[gi];
+            const std::size_t pi = hit_pixels_[k];
+            const int oi = primary_obj_[pi];
+            const auto& o = objs[static_cast<std::size_t>(oi)];
+
+            const float rdx = primary_rd_x_[pi], rdy = primary_rd_y_[pi], rdz = primary_rd_z_[pi];
+            float nx = static_cast<float>(hit_n_[k].x);
+            float ny = static_cast<float>(hit_n_[k].y);
+            float nz = static_cast<float>(hit_n_[k].z);
+            if (rdx * nx + rdy * ny + rdz * nz > 0.0f) { nx = -nx; ny = -ny; nz = -nz; }
+
+            float ix, iy, iz;
+            refract_f32(rdx, rdy, rdz, nx, ny, nz, static_cast<float>(1.0 / o.ior), ix, iy, iz);
+            const float pinx = static_cast<float>(hit_p_[k].x) - nx * 3.5e-3f;
+            const float piny = static_cast<float>(hit_p_[k].y) - ny * 3.5e-3f;
+            const float pinz = static_cast<float>(hit_p_[k].z) - nz * 3.5e-3f;
+            glass_in_ro_x_[gi] = pinx; glass_in_ro_y_[gi] = piny; glass_in_ro_z_[gi] = pinz;
+            glass_in_rd_x_[gi] = ix;   glass_in_rd_y_[gi] = iy;   glass_in_rd_z_[gi] = iz;
+
+            const float lo = 2e-3f;
+            const float hi = static_cast<float>(2.0 * (o.R + o.r));
+            const float rcx = pinx - static_cast<float>(o.center.x);
+            const float rcy = piny - static_cast<float>(o.center.y);
+            const float rcz = pinz - static_cast<float>(o.center.z);
+
+            if (fast_f32_torus) {
+                const float m00 = static_cast<float>(o.rot.m[0][0]), m10 = static_cast<float>(o.rot.m[1][0]), m20 = static_cast<float>(o.rot.m[2][0]);
+                const float m01 = static_cast<float>(o.rot.m[0][1]), m11 = static_cast<float>(o.rot.m[1][1]), m21 = static_cast<float>(o.rot.m[2][1]);
+                const float m02 = static_cast<float>(o.rot.m[0][2]), m12 = static_cast<float>(o.rot.m[1][2]), m22 = static_cast<float>(o.rot.m[2][2]);
+                const float ox = m00 * rcx + m10 * rcy + m20 * rcz;
+                const float oy = m01 * rcx + m11 * rcy + m21 * rcz;
+                const float oz = m02 * rcx + m12 * rcy + m22 * rcz;
+                const float dx = m00 * ix + m10 * iy + m20 * iz;
+                const float dy = m01 * ix + m11 * iy + m21 * iz;
+                const float dz = m02 * ix + m12 * iy + m22 * iz;
+                build_torus_quartic_unit_f32(
+                    ox, oy, oz, dx, dy, dz,
+                    static_cast<float>(o.R * o.R - o.r * o.r),
+                    static_cast<float>(4.0 * o.R * o.R),
+                    lo, hi, c32);
+                out.pix_idx[dst_i] = gi;
+                out.obj_idx[dst_i] = oi;
+                out.t_lo[dst_i] = lo;
+                out.t_hi[dst_i] = hi;
+                out.shift_origin[dst_i] = 1u;
+                if (store_col_f32) {
+                    out.col_f32[0][dst_i] = c32[0]; out.col_f32[1][dst_i] = c32[1];
+                    out.col_f32[2][dst_i] = c32[2]; out.col_f32[3][dst_i] = c32[3];
+                    out.col_f32[4][dst_i] = c32[4];
+                } else {
+                    float* d5 = out.aos_f32.data() + dst_i * 5;
+                    d5[0] = c32[0]; d5[1] = c32[1]; d5[2] = c32[2]; d5[3] = c32[3]; d5[4] = c32[4];
+                }
+                ++dst_i;
+            } else {
+                const Vec3 o_loc = o.rot.mul_transpose(Vec3{rcx, rcy, rcz});
+                const Vec3 d_loc = o.rot.mul_transpose(Vec3{ix, iy, iz});
+                build_torus_quartic_unit(o_loc, d_loc, o.R, o.r, lo, hi, true, coeffs);
+                out.pix_idx[dst_i] = gi;
+                out.obj_idx[dst_i] = oi;
+                out.t_lo[dst_i] = lo;
+                out.t_hi[dst_i] = hi;
+                out.shift_origin[dst_i] = 1u;
+                if (store_col_f64) { for (int j = 0; j <= D; ++j) out.col_f64[j].push_back(coeffs[j]); }
+                if (store_aos_f32) { for (int j = 0; j <= D; ++j) out.aos_f32.push_back(static_cast<float>(coeffs[j])); }
+                else if (store_aos_f64) { for (int j = 0; j <= D; ++j) out.aos_f64.push_back(coeffs[j]); }
+                ++dst_i;
+            }
+        }
+        out.n = dst_i;
+        out.finalize_soa(D, want_soa && !want_f64, want_soa && want_f64, store_col_f32);
+    }
+};
+
+// ============================================================================
+// Shared HUD Renderer (supports both headless sync mode and async pinned-core mode!)
+// ============================================================================
+inline void draw_cpu_bar(
+    std::uint32_t* fb, int W, int H, int x, int y, int bw, int bh, double pct) {
+    fill_rect_alpha(fb, W, H, x, y, bw, bh, 26, 32, 46, 230);
+    draw_rect_border(fb, W, H, x, y, bw, bh, 80, 96, 125, 200);
+    const double clamped = std::max(0.0, std::min(100.0, pct));
+    const int fill_w = static_cast<int>((clamped / 100.0) * static_cast<double>(bw - 2) + 0.5);
+    std::uint8_t cr = 65, cg = 235, cb = 145;
+    if (clamped >= 90.0) { cr = 250; cg = 72; cb = 68; }
+    else if (clamped >= 65.0) { cr = 250; cg = 195; cb = 55; }
+    if (fill_w > 0) {
+        fill_rect_alpha(fb, W, H, x + 1, y + 1, fill_w, bh - 2, cr, cg, cb, 235);
+    }
+}
+
+inline void draw_showcase_hud(
+    const ShowcaseConfig& cfg,
+    const SolverFrameMetrics& left,
+    const SolverFrameMetrics& right,
+    bool async_pinned_mode,
+    const std::deque<double>& left_hist,
+    const std::deque<double>& right_hist,
+    std::uint32_t* fb, int W, int H) {
+    char buf[256];
+
+    // Top Title Bar
+    fill_rect_alpha(fb, W, H, 0, 0, W, 34, 10, 14, 22, 220);
+    std::snprintf(buf, sizeof(buf), "POLYPP RAY-TRACING SHOWCASE | %s", preset_name(cfg.preset));
+    draw_text(fb, W, H, 12, 10, 2, buf, 235, 244, 255);
+
+    if (async_pinned_mode && W >= 1100) {
+        if (cfg.pace_mode == PaceMode::UNCAPPED) {
+            std::snprintf(buf, sizeof(buf), "PACE: UNCAPPED RACE");
+        } else {
+            std::snprintf(buf, sizeof(buf), "PACE: %s (%4.1f FPS)", pace_mode_name(cfg.pace_mode), cfg.target_fps);
+        }
+        const int tw = static_cast<int>(std::strlen(buf)) * 6;
+        draw_text(fb, W, H, W - tw - 14, 13, 1, buf, 110, 240, 190);
+    }
+
+    // Left & Right Solver Cards
+    const int card_w = std::min(460, W / 2 - 150);
+    const int card_h = (async_pinned_mode ? 104 : 78) + (cfg.diff_microscope ? 20 : 0);
+
+    // LEFT CARD
+    fill_rect_alpha(fb, W, H, 12, 42, card_w, card_h, 14, 14, 22, 224);
+    draw_rect_border(fb, W, H, 12, 42, card_w, card_h, 240, 88, 72, 235);
+    if (async_pinned_mode && left.pinned_core >= 0) {
+        std::snprintf(buf, sizeof(buf), "LEFT: %s  [CORE #%d]",
+                      solver_name(cfg.left_solver, true), left.pinned_core);
+    } else {
+        std::snprintf(buf, sizeof(buf), "LEFT: %s", solver_name(cfg.left_solver, false));
+    }
+    draw_text(fb, W, H, 22, 50, 1, buf, 255, 135, 115);
+
+    const double l_ms = std::max(0.001, left.solver_kernel_ms);
+    const double l_fps = async_pinned_mode
+                             ? left.actual_fps
+                             : (1000.0 / std::max(0.01, left.solver_wall_ms));
+    const double l_mrays = (static_cast<double>(left.rays_tested) / (l_ms * 1e-3)) / 1e6;
+    std::snprintf(buf, sizeof(buf), "FPS: %5.1f | SOLVE: %5.1f MS", l_fps, left.solver_wall_ms);
+    draw_text(fb, W, H, 22, 66, 2, buf, 245, 245, 250);
+
+    std::snprintf(buf, sizeof(buf), "THROUGHPUT: %6.1f M RAYS/S (%zu RAYS | FRAME %4.1f MS)",
+                  l_mrays, left.rays_tested, left.total_frame_ms);
+    draw_text(fb, W, H, 22, 90, 1, buf, 185, 200, 220);
+
+    int l_next_y = 108;
+    if (async_pinned_mode) {
+        std::snprintf(buf, sizeof(buf), "CORE #%d CPU: %5.1f%%", std::max(0, left.pinned_core), left.thread_cpu_pct);
+        draw_text(fb, W, H, 22, l_next_y + 2, 1, buf, 230, 236, 245);
+        draw_cpu_bar(fb, W, H, 152, l_next_y, card_w - 150, 12, left.thread_cpu_pct);
+        l_next_y += 20;
+    }
+    if (cfg.diff_microscope) {
+        std::snprintf(buf, sizeof(buf), "HOLES: %zu  |  GHOSTS: %zu  |  BANDING: %zu",
+                      left.false_miss_pixels, left.false_hit_pixels, left.high_err_pixels);
+        draw_text(fb, W, H, 22, l_next_y, 1, buf, 255, 95, 105);
+    }
+
+    // RIGHT CARD
+    const int rx = W - card_w - 12;
+    fill_rect_alpha(fb, W, H, rx, 42, card_w, card_h, 12, 24, 22, 224);
+    draw_rect_border(fb, W, H, rx, 42, card_w, card_h, 48, 225, 155, 235);
+    if (async_pinned_mode && right.pinned_core >= 0 && !solver_is_cuda(cfg.right_solver)) {
+        std::snprintf(buf, sizeof(buf), "RIGHT: %s  [CORE #%d]",
+                      solver_name(cfg.right_solver, true), right.pinned_core);
+    } else {
+        std::snprintf(buf, sizeof(buf), "RIGHT: %s", solver_name(cfg.right_solver, async_pinned_mode));
+    }
+    draw_text(fb, W, H, rx + 10, 50, 1, buf, 80, 245, 185);
+
+    const double r_ms = std::max(0.001, right.solver_kernel_ms);
+    const double r_fps = async_pinned_mode
+                             ? right.actual_fps
+                             : (1000.0 / std::max(0.01, right.solver_kernel_ms));
+    const double r_mrays = (static_cast<double>(right.rays_tested) / (r_ms * 1e-3)) / 1e6;
+    if (std::fabs(right.solver_wall_ms - right.solver_kernel_ms) > 0.25) {
+        std::snprintf(buf, sizeof(buf), "GPU: %5.2f MS | E2E: %5.2f MS",
+                      right.solver_kernel_ms, right.solver_wall_ms);
+    } else {
+        std::snprintf(buf, sizeof(buf), "FPS: %5.1f | SOLVE: %5.1f MS", r_fps, right.solver_kernel_ms);
+    }
+    draw_text(fb, W, H, rx + 10, 66, 2, buf, 245, 255, 250);
+
+    if (r_mrays >= 1000.0) {
+        std::snprintf(buf, sizeof(buf), "THROUGHPUT: %5.2f B RAYS/S (%zu RAYS | FRAME %4.1f MS)",
+                      r_mrays / 1000.0, right.rays_tested, right.total_frame_ms);
+    } else {
+        std::snprintf(buf, sizeof(buf), "THROUGHPUT: %6.1f M RAYS/S (%zu RAYS | FRAME %4.1f MS)",
+                      r_mrays, right.rays_tested, right.total_frame_ms);
+    }
+    draw_text(fb, W, H, rx + 10, 90, 1, buf, 185, 225, 210);
+
+    int r_next_y = 108;
+    if (async_pinned_mode) {
+        std::snprintf(buf, sizeof(buf), "CORE #%d CPU: %5.1f%%", std::max(0, right.pinned_core), right.thread_cpu_pct);
+        draw_text(fb, W, H, rx + 10, r_next_y + 2, 1, buf, 210, 245, 232);
+        draw_cpu_bar(fb, W, H, rx + 140, r_next_y, card_w - 150, 12, right.thread_cpu_pct);
+        r_next_y += 20;
+    }
+    if (cfg.diff_microscope) {
+        std::snprintf(buf, sizeof(buf), "HOLES: %zu  |  GHOSTS: %zu  |  BANDING: %zu",
+                      right.false_miss_pixels, right.false_hit_pixels, right.high_err_pixels);
+        draw_text(fb, W, H, rx + 10, r_next_y, 1, buf, 100, 255, 165);
+    }
+
+    // Center Speedup / Efficiency / Precision Pill
+    const double speedup = l_ms / r_ms;
+    const int pill_w = 280;
+    const int pill_x = (W - pill_w) / 2;
+    if (W >= 1040) {
+        fill_rect_alpha(fb, W, H, pill_x, 42, pill_w, 54, 12, 36, 28, 232);
+        draw_rect_border(fb, W, H, pill_x, 42, pill_w, 54, 70, 245, 175, 240);
+        if (cfg.diff_microscope && left.false_miss_pixels > right.false_miss_pixels) {
+            if (right.false_miss_pixels == 0) {
+                std::snprintf(buf, sizeof(buf), "0 HOLES (VS %zu)", left.false_miss_pixels);
+            } else {
+                const double ratio = static_cast<double>(left.false_miss_pixels) /
+                                     static_cast<double>(right.false_miss_pixels);
+                std::snprintf(buf, sizeof(buf), "%4.1fX FEWER HOLES", ratio);
+            }
+            const int tw = static_cast<int>(std::strlen(buf)) * 12;
+            draw_text(fb, W, H, pill_x + std::max(8, (pill_w - tw) / 2), 50, 2, buf, 110, 255, 180);
+            std::snprintf(buf, sizeof(buf), "SOLVER: %4.1fX FASTER", speedup);
+            const int sw = static_cast<int>(std::strlen(buf)) * 6;
+            draw_text(fb, W, H, pill_x + (pill_w - sw) / 2, 76, 1, buf, 210, 245, 230);
+        } else if (async_pinned_mode && cfg.pace_mode != PaceMode::UNCAPPED &&
+                   right.thread_cpu_pct > 1.0 && left.thread_cpu_pct > right.thread_cpu_pct * 1.15) {
+            const double cpu_ratio = left.thread_cpu_pct / std::max(1.0, right.thread_cpu_pct);
+            std::snprintf(buf, sizeof(buf), "%4.1fX LESS CPU", cpu_ratio);
+            const int tw = static_cast<int>(std::strlen(buf)) * 12;
+            draw_text(fb, W, H, pill_x + std::max(8, (pill_w - tw) / 2), 50, 2, buf, 100, 255, 180);
+            std::snprintf(buf, sizeof(buf), "CORE #%d %.0f%% VS CORE #%d %.0f%%",
+                          std::max(0, right.pinned_core), right.thread_cpu_pct,
+                          std::max(0, left.pinned_core), left.thread_cpu_pct);
+            const int sw = static_cast<int>(std::strlen(buf)) * 6;
+            draw_text(fb, W, H, pill_x + std::max(6, (pill_w - sw) / 2), 76, 1, buf, 210, 245, 230);
+        } else {
+            std::snprintf(buf, sizeof(buf), "POLYPP: %4.1fX FASTER", speedup);
+            const int tw = static_cast<int>(std::strlen(buf)) * 12;
+            draw_text(fb, W, H, pill_x + std::max(8, (pill_w - tw) / 2), 50, 2, buf, 100, 255, 180);
+            if (async_pinned_mode) {
+                std::snprintf(buf, sizeof(buf), "%.1f FPS VS %.1f FPS", r_fps, l_fps);
+                const int sw = static_cast<int>(std::strlen(buf)) * 6;
+                draw_text(fb, W, H, pill_x + std::max(6, (pill_w - sw) / 2), 76, 1, buf, 210, 245, 230);
+            }
+        }
+    }
+
+    // Bottom Controls & Sparkline
+    fill_rect_alpha(fb, W, H, 0, H - 42, W, 42, 10, 14, 22, 224);
+    std::string mode_tag = cfg.diff_microscope
+                               ? "[DIFF MICROSCOPE: RED=HOLE MAGENTA=GHOST YELLOW=ERR]  [M] EXIT  [DRAG] WIPE"
+                               : (cfg.stage_heatmap
+                                      ? "[STAGE HEATMAP: BLUE=STAGE1-MISS CYAN=HIT GOLD=MULTI]  [H] EXIT  [DRAG] WIPE"
+                                      : (async_pinned_mode
+                                             ? "[1-5] PRESET [L/R] SOLVER [F] PACE [UP/DN] FPS [G] GLASS [B] REFL [+/-] LOAD [M] DIFF [H] HEAT [DRAG] WIPE [S] PNG"
+                                             : "[1-5] PRESETS  [L/R] SOLVERS  [M] DIFF MICROSCOPE  [H] HEATMAP  [TAB] FULL  [DRAG] WIPE  [S] PNG"));
+    draw_text(fb, W, H, 12, H - 28, 1, mode_tag, 200, 216, 236);
+
+    if (left_hist.size() >= 2 && W >= 800) {
+        const int gx = W - 160, gy = H - 36, gw = 148, gh = 30;
+        fill_rect_alpha(fb, W, H, gx, gy, gw, gh, 20, 26, 38, 220);
+        draw_rect_border(fb, W, H, gx, gy, gw, gh, 70, 86, 112, 180);
+        double max_v = 1.0;
+        for (double v : left_hist) max_v = std::max(max_v, v);
+        for (double v : right_hist) max_v = std::max(max_v, v);
+        const std::size_t n = std::min(left_hist.size(), right_hist.size());
+        for (std::size_t i = 1; i < n; ++i) {
+            const int x0 = gx + 2 + static_cast<int>((i - 1) * (gw - 4) / 140);
+            const int x1 = gx + 2 + static_cast<int>(i * (gw - 4) / 140);
+            const int ly0 = gy + gh - 2 - static_cast<int>((left_hist[i - 1] / max_v) * (gh - 4));
+            const int ly1 = gy + gh - 2 - static_cast<int>((left_hist[i] / max_v) * (gh - 4));
+            const int ry0 = gy + gh - 2 - static_cast<int>((right_hist[i - 1] / max_v) * (gh - 4));
+            const int ry1 = gy + gh - 2 - static_cast<int>((right_hist[i] / max_v) * (gh - 4));
+            draw_line(fb, W, H, x0, ly0, x1, ly1, 250, 95, 85);
+            draw_line(fb, W, H, x0, ry0, x1, ry1, 70, 245, 165);
+        }
+    }
+}
+
+// ============================================================================
+// ShowcaseRenderer — synchronous dual-side renderer (used by --headless --verify)
+// ============================================================================
+class ShowcaseRenderer {
+public:
+    RenderResult render_frame(
+        const ShowcaseConfig& cfg,
+        ShowcaseSolverContext& ctx,
+        std::vector<std::uint32_t>& fb_bgra) {
+        const int W = cfg.width;
+        const int H = cfg.height;
+        const std::size_t n_pix = static_cast<std::size_t>(W) * static_cast<std::size_t>(H);
+        fb_bgra.resize(n_pix);
+
+        RenderResult res{};
+        int D = 4;
+        Camera cam;
+        std::vector<SceneObject> tmp_objs;
+        build_scene_objects(cfg, tmp_objs, cam, D);
+        res.degree = D;
+
+        if (cfg.split_mode) {
+            res.left = left_side_.render_single_side(cfg, cfg.left_solver, ctx, left_fb_);
+            res.right = right_side_.render_single_side(cfg, cfg.right_solver, ctx, right_fb_);
+        } else if (cfg.fullscreen_right) {
+            res.right = right_side_.render_single_side(cfg, cfg.right_solver, ctx, right_fb_);
+            left_fb_ = right_fb_;
+            res.left = res.right;
+        } else {
+            res.left = left_side_.render_single_side(cfg, cfg.left_solver, ctx, left_fb_);
+            right_fb_ = left_fb_;
+            res.right = res.left;
+        }
+        res.total_rays_per_solver = std::max(res.left.rays_tested, res.right.rays_tested);
+
+        const int split_x = cfg.split_mode
+                                ? std::max(0, std::min(W, static_cast<int>(cfg.split_frac * W)))
+                                : (cfg.fullscreen_right ? 0 : W);
+        for (int y = 0; y < H; ++y) {
+            const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
+            for (int x = 0; x < W; ++x) {
+                fb_bgra[row + static_cast<std::size_t>(x)] =
+                    (x < split_x) ? left_fb_[row + static_cast<std::size_t>(x)]
+                                  : right_fb_[row + static_cast<std::size_t>(x)];
+            }
+        }
+        if (cfg.split_mode && split_x > 1 && split_x < W - 2) {
+            for (int y = 0; y < H; ++y) {
+                blend_pixel(fb_bgra.data(), W, H, split_x - 1, y, 0, 0, 0, 180);
+                blend_pixel(fb_bgra.data(), W, H, split_x, y, 255, 255, 255, 255);
+                blend_pixel(fb_bgra.data(), W, H, split_x + 1, y, 0, 0, 0, 180);
+            }
+        }
+
+        left_ms_hist_.push_back(res.left.solver_wall_ms);
+        right_ms_hist_.push_back(res.right.solver_kernel_ms);
+        if (left_ms_hist_.size() > 140) left_ms_hist_.pop_front();
+        if (right_ms_hist_.size() > 140) right_ms_hist_.pop_front();
+
+        draw_showcase_hud(cfg, res.left, res.right, false, left_ms_hist_, right_ms_hist_, fb_bgra.data(), W, H);
+        return res;
+    }
+
+private:
+    SingleSideRenderer left_side_;
+    SingleSideRenderer right_side_;
+    std::vector<std::uint32_t> left_fb_;
+    std::vector<std::uint32_t> right_fb_;
+    std::deque<double> left_ms_hist_;
+    std::deque<double> right_ms_hist_;
 };
 
 } // namespace showcase
