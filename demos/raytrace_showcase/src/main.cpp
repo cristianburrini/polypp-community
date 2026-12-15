@@ -74,6 +74,10 @@ public:
         const std::size_t n_pix = static_cast<std::size_t>(init_cfg.width) * static_cast<std::size_t>(init_cfg.height);
         left_ch_.front_fb.assign(n_pix, pack_bgra(10, 14, 22));
         right_ch_.front_fb.assign(n_pix, pack_bgra(10, 14, 22));
+        left_ch_.fb_w = init_cfg.width;
+        left_ch_.fb_h = init_cfg.height;
+        right_ch_.fb_w = init_cfg.width;
+        right_ch_.fb_h = init_cfg.height;
         left_ch_.metrics.pinned_core = cores_.left_core;
         right_ch_.metrics.pinned_core = cores_.right_core;
         last_clock_ = std::chrono::steady_clock::now();
@@ -160,32 +164,19 @@ public:
         {
             std::lock_guard<std::mutex> lk(left_ch_.fb_mtx);
             out_left = left_ch_.metrics;
-            if (left_ch_.front_fb.size() == n_pix && split_x > 0) {
-                if (split_x == W) {
-                    std::memcpy(out_fb.data(), left_ch_.front_fb.data(), n_pix * sizeof(std::uint32_t));
-                } else {
-                    for (int y = 0; y < H; ++y) {
-                        const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
-                        std::memcpy(out_fb.data() + row, left_ch_.front_fb.data() + row,
-                                    static_cast<std::size_t>(split_x) * sizeof(std::uint32_t));
-                    }
-                }
+            const std::size_t expected = static_cast<std::size_t>(left_ch_.fb_w) * static_cast<std::size_t>(left_ch_.fb_h);
+            if (expected > 0 && left_ch_.front_fb.size() == expected && split_x > 0) {
+                blit_region_scaled(left_ch_.front_fb.data(), left_ch_.fb_w, left_ch_.fb_h,
+                                   out_fb.data(), W, H, 0, split_x);
             }
         }
         {
             std::lock_guard<std::mutex> lk(right_ch_.fb_mtx);
             out_right = right_ch_.metrics;
-            if (right_ch_.front_fb.size() == n_pix && split_x < W) {
-                if (split_x == 0) {
-                    std::memcpy(out_fb.data(), right_ch_.front_fb.data(), n_pix * sizeof(std::uint32_t));
-                } else {
-                    const std::size_t rcount = static_cast<std::size_t>(W - split_x);
-                    for (int y = 0; y < H; ++y) {
-                        const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(split_x);
-                        std::memcpy(out_fb.data() + row, right_ch_.front_fb.data() + row,
-                                    rcount * sizeof(std::uint32_t));
-                    }
-                }
+            const std::size_t expected = static_cast<std::size_t>(right_ch_.fb_w) * static_cast<std::size_t>(right_ch_.fb_h);
+            if (expected > 0 && right_ch_.front_fb.size() == expected && split_x < W) {
+                blit_region_scaled(right_ch_.front_fb.data(), right_ch_.fb_w, right_ch_.fb_h,
+                                   out_fb.data(), W, H, split_x, W);
             }
         }
 
@@ -221,6 +212,8 @@ private:
     struct SideChannel {
         std::mutex fb_mtx;
         std::vector<std::uint32_t> front_fb;
+        int fb_w = 0;
+        int fb_h = 0;
         SolverFrameMetrics metrics{};
         std::atomic<double> latest_work_ms{20.0};
         std::atomic<std::uint64_t> frames_done{0};
@@ -266,12 +259,15 @@ private:
         int win_frames = 0;
         double fps_ema = 0.0;
         double cpu_ema = 0.0;
+        bool has_os_sample = false;
 
         while (running_.load(std::memory_order_acquire)) {
             const auto iter_t0 = std::chrono::steady_clock::now();
             const ShowcaseConfig cfg = snapshot_config();
             const SolverKind solver = is_left ? cfg.left_solver : cfg.right_solver;
 
+            int rw = cfg.width, rh = cfg.height;
+            get_render_dims(cfg, rw, rh);
             SolverFrameMetrics m = renderer.render_single_side(
                 cfg, solver, ctx, back_fb, helper_cores.empty() ? nullptr : &offload);
             // Pace AUTO-80% against total frame time (keeps both sides smooth & avoids 100% pegging)
@@ -285,9 +281,10 @@ private:
                 const double cpu_t1 = current_thread_cpu_seconds();
                 const double inst_cpu = std::max(0.0, std::min(100.0, 100.0 * (cpu_t1 - cpu_t0) / win_dt));
                 const double inst_fps = static_cast<double>(win_frames) / win_dt;
-                if (fps_ema <= 0.01) {
+                if (!has_os_sample) {
                     fps_ema = inst_fps;
                     cpu_ema = inst_cpu;
+                    has_os_sample = true;
                 } else {
                     fps_ema = 0.55 * fps_ema + 0.45 * inst_fps;
                     cpu_ema = 0.55 * cpu_ema + 0.45 * inst_cpu;
@@ -295,11 +292,10 @@ private:
                 cpu_t0 = cpu_t1;
                 win_t0 = now;
                 win_frames = 0;
-            } else if (fps_ema <= 0.01 && m.total_frame_ms > 0.1) {
+            } else if (!has_os_sample && m.total_frame_ms > 0.1) {
                 fps_ema = 1000.0 / m.total_frame_ms;
-                cpu_ema = (cfg.pace_mode == PaceMode::UNCAPPED)
-                              ? 100.0
-                              : std::min(100.0, 100.0 * m.total_frame_ms * cfg.target_fps / 1000.0);
+                const double solve_ms = is_left ? m.solver_wall_ms : m.solver_kernel_ms;
+                cpu_ema = std::min(100.0, 100.0 * solve_ms / std::max(1.0, m.total_frame_ms));
             }
 
             m.pinned_core = core_id;
@@ -309,6 +305,8 @@ private:
             {
                 std::lock_guard<std::mutex> lk(ch.fb_mtx);
                 ch.front_fb.swap(back_fb);
+                ch.fb_w = rw;
+                ch.fb_h = rh;
                 ch.metrics = m;
             }
             ch.frames_done.fetch_add(1, std::memory_order_release);
@@ -563,6 +561,10 @@ bool handle_ui_panel_mousedown(
         case UiControlId::TOGGLE_HEAT:
             engine.mutate_config([](ShowcaseConfig& c) { c.stage_heatmap = !c.stage_heatmap; });
             break;
+        case UiControlId::CYCLE_RES:
+            engine.mutate_config([](ShowcaseConfig& c) { c.render_scale = (c.render_scale + 1) % 3; });
+            reset_auto_ema = true;
+            break;
         case UiControlId::CYCLE_VIEW:
             engine.mutate_config([](ShowcaseConfig& c) {
                 if (c.split_mode) { c.split_mode = false; c.fullscreen_right = true; }
@@ -798,6 +800,10 @@ LRESULT CALLBACK showcase_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                     st->engine->mutate_config([](ShowcaseConfig& c) { c.enable_glass = !c.enable_glass; });
                     st->reset_auto_ema = true;
                     break;
+                case 'V':
+                    st->engine->mutate_config([](ShowcaseConfig& c) { c.render_scale = (c.render_scale + 1) % 3; });
+                    st->reset_auto_ema = true;
+                    break;
                 case VK_TAB:
                     st->engine->mutate_config([](ShowcaseConfig& c) {
                         if (c.split_mode) { c.split_mode = false; c.fullscreen_right = true; }
@@ -1020,6 +1026,7 @@ int run_gui_x11(const ShowcaseConfig& init_cfg) {
                 else if (ks == XK_h || ks == XK_H) engine.mutate_config([](ShowcaseConfig& c) { c.stage_heatmap = !c.stage_heatmap; });
                 else if (ks == XK_b || ks == XK_B) { engine.mutate_config([](ShowcaseConfig& c) { c.enable_reflections = !c.enable_reflections; }); reset_auto_ema = true; }
                 else if (ks == XK_g || ks == XK_G) { engine.mutate_config([](ShowcaseConfig& c) { c.enable_glass = !c.enable_glass; }); reset_auto_ema = true; }
+                else if (ks == XK_v || ks == XK_V) { engine.mutate_config([](ShowcaseConfig& c) { c.render_scale = (c.render_scale + 1) % 3; }); reset_auto_ema = true; }
                 else if (ks == XK_Tab) engine.mutate_config([](ShowcaseConfig& c) {
                     if (c.split_mode) { c.split_mode = false; c.fullscreen_right = true; }
                     else if (c.fullscreen_right) { c.fullscreen_right = false; }
@@ -1091,6 +1098,7 @@ int main(int argc, char** argv) {
         else if (a == "--left" && i + 1 < argc) cfg.left_solver = parse_solver_arg(argv[++i], cfg.left_solver);
         else if (a == "--right" && i + 1 < argc) cfg.right_solver = parse_solver_arg(argv[++i], cfg.right_solver);
         else if (a == "--mult" && i + 1 < argc) cfg.workload_mult = std::max(1, std::atoi(argv[++i]));
+        else if (a == "--scale" && i + 1 < argc) cfg.render_scale = std::max(0, std::min(2, std::atoi(argv[++i])));
         else if (a == "--fps" && i + 1 < argc) {
             cfg.pace_mode = PaceMode::FIXED_FPS;
             cfg.manual_target_fps = std::max(5.0, std::min(120.0, std::atof(argv[++i])));
@@ -1110,6 +1118,7 @@ int main(int argc, char** argv) {
                 "  --right <solver>    Right solver id (polypp_cuda_f32, polypp_cpu_f32, polypp_cpu_f64, ...)\n"
                 "  --fps <N>           Start in fixed target-FPS pacing mode (default: AUTO-80%%)\n"
                 "  --uncapped          Start in uncapped independent-FPS race mode\n"
+                "  --scale <0|1|2>     Internal ray-trace resolution: 0=720P, 1=540P, 2=360P (default 0)\n"
                 "  --mult <k>          Multiply ray-solve passes per frame (stress workload)\n");
             return 0;
         }

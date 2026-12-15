@@ -37,6 +37,7 @@ enum class UiControlId {
     RIGHT_SOLVER,
     TOGGLE_DIFF,
     TOGGLE_HEAT,
+    CYCLE_RES,
     CYCLE_VIEW,
     TOGGLE_PAUSE,
     PACE_AUTO,
@@ -64,6 +65,7 @@ struct UiPanelLayout {
     UiRect right_solver;
     UiRect toggle_diff;
     UiRect toggle_heat;
+    UiRect cycle_res;
     UiRect cycle_view;
     UiRect toggle_pause;
 
@@ -88,24 +90,26 @@ struct UiPanelLayout {
         const int r2 = py + 48;
         const int bh = 28;
 
-        // Row 1: Presets (5 pills) + Left/Right Solvers + View Toggles
+        // Row 1: Presets (5 pills) + Left/Right Solvers + Mode/Res/View Toggles (aligned to x=1102!)
         int x = 12;
         for (int i = 0; i < 5; ++i) {
-            L.preset[i] = {x, r1, 90, bh};
-            x += 94;
+            L.preset[i] = {x, r1, 82, bh};
+            x += 86;
         }
-        x += 10;
-        L.left_solver = {x, r1, 174, bh};
-        x += 178;
-        L.right_solver = {x, r1, 174, bh};
+        x += 6;
+        L.left_solver = {x, r1, 176, bh};
+        x += 180;
+        L.right_solver = {x, r1, 176, bh};
         x += 184;
-        L.toggle_diff = {x, r1, 56, bh};
-        x += 60;
-        L.toggle_heat = {x, r1, 56, bh};
-        x += 60;
-        L.cycle_view = {x, r1, 66, bh};
-        x += 70;
-        L.toggle_pause = {x, r1, 58, bh};
+        L.toggle_diff = {x, r1, 50, bh};
+        x += 54;
+        L.toggle_heat = {x, r1, 50, bh};
+        x += 54;
+        L.cycle_res = {x, r1, 52, bh};
+        x += 56;
+        L.cycle_view = {x, r1, 62, bh};
+        x += 66;
+        L.toggle_pause = {x, r1, 60, bh};
 
         // Row 2: Pace Radio + FPS Slider + Workload Slider + Glass/Refl Toggles + Save PNG (aligned to x=1102!)
         x = 12;
@@ -148,6 +152,7 @@ struct UiPanelLayout {
         if (right_solver.contains(mx, my)) return UiControlId::RIGHT_SOLVER;
         if (toggle_diff.contains(mx, my)) return UiControlId::TOGGLE_DIFF;
         if (toggle_heat.contains(mx, my)) return UiControlId::TOGGLE_HEAT;
+        if (cycle_res.contains(mx, my)) return UiControlId::CYCLE_RES;
         if (cycle_view.contains(mx, my)) return UiControlId::CYCLE_VIEW;
         if (toggle_pause.contains(mx, my)) return UiControlId::TOGGLE_PAUSE;
         if (pace_auto.contains(mx, my)) return UiControlId::PACE_AUTO;

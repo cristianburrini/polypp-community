@@ -62,13 +62,18 @@ A zero-bloat, native cross-platform C++17 interactive split-screen ray tracer (`
 
 | Key / Input | Action |
 | :--- | :--- |
-| **`1` – `5`** | Switch scene preset (`1` Speed Gallery, `2` Grazing Rim, `3` Large-World CAD `d=22`, `4` Sextic Star `D=6`, `5` Taubin Heart `D=6`) |
-| **`L` / `R`** | Cycle Left / Right solver (`polypp` CPU FP32/FP64, `polypp` CUDA FP32/FP64, Yuksel FP32/FP64, Ferrari FP32) |
+| **Bottom Settings Panel** | Clickable controls for presets, Left/Right solvers, `DIFF`, `HEAT`, `720P`/`540P`/`360P`, `SPLIT`/`FULL`, `PLAY`, pace modes, `FPS` & `LOAD` sliders, `GLASS`, `OPTICS`, and `SAVE PNG` |
+| **`1` – `5`** | Switch scene preset (`1` Crystal Gyroscope + Mixed Geometry Studio, `2` Grazing Rim, `3` Large-World CAD `d=22`, `4` Sextic Star `D=6`, `5` Taubin Heart `D=6`) |
+| **`L` / `R`** | Cycle Left / Right solver (`polypp` CPU FP32/FP64, `polypp` CUDA FP32/FP64, Yuksel FP32/FP64, Eigen3 Companion FP64, Ferrari FP32) |
+| **`V`** | Switch internal ray-tracing resolution (`720P` = 1280×720, `540P` = 960×540, `360P` = 640×360) with live bilinear upscaling and crisp native 720p HUD |
+| **`G` / `B`** | Toggle Crystal Glass Snell refraction (`G`) / Cycle Optics mode `FAST` → `FULL` → `OFF` (`B`) |
+| **`F` / `U` / `Up`/`Down`** | Cycle Pacing (`AUTO 80%`, `FIXED FPS`, `UNCAPPED`) and adjust target FPS |
+| **`+` / `-`** | Adjust polynomial solver workload multiplier (`1X`–`6X`) |
 | **`M`** | Toggle **FP64 Oracle Diff Microscope** (Neon Red = false miss/hole, Magenta = false hit/ghost, Amber = depth error > $5\times 10^{-4}$) |
 | **`H`** | Toggle **Stage Heatmap** (Blue = Stage 1 Bernstein convex-hull miss, Cyan = single hit, Gold = multi-object overlap) |
 | **`Tab`** | Toggle Split-Screen vs. Fullscreen view |
-| **Mouse Drag** | Interactive split-screen wipe divider |
-| **`Space`** | Pause / Resume turntable animation |
+| **Left-Drag / Right-Drag** | Instant 60 Hz split-screen wipe divider / Orbit camera |
+| **`Space` / `P`** | Pause / Resume animation |
 | **`S`** | Save lossless 1280×720 PNG screenshot |
 | **`Esc` / `Q`** | Quit |
 

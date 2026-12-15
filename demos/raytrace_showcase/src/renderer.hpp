@@ -146,7 +146,8 @@ struct ShowcaseConfig {
     bool enable_reflections = true;
     int optics_mode = 1;            // 0=OFF, 1=FAST (fluid 1280x720 glass+props+shadows), 2=FULL (+torus-on-torus)
     bool enable_glass = true;       // [G] toggle true Snell's-Law crystal glass refraction
-    int workload_mult = 1;          // [+/-] multiply reflection/polynomial workload (1..4)
+    int render_scale = 0;           // [V] internal render res: 0=1280x720 (720P), 1=960x540 (540P), 2=640x360 (360P)
+    int workload_mult = 1;          // [+/-] multiply reflection/polynomial workload (1..6)
     PaceMode pace_mode = PaceMode::AUTO_80_PCT;
     double target_fps = 30.0;       // Active target FPS (auto-tuned in AUTO_80_PCT, manual in FIXED_FPS)
     double manual_target_fps = 30.0;
@@ -154,6 +155,25 @@ struct ShowcaseConfig {
     double cam_pitch = 0.0;
     double anim_time = 0.0;
 };
+
+inline void get_render_dims(const ShowcaseConfig& cfg, int& rw, int& rh) noexcept {
+    if (cfg.render_scale == 1) {
+        rw = std::max(320, (cfg.width * 3) / 4);
+        rh = std::max(180, (cfg.height * 3) / 4);
+    } else if (cfg.render_scale == 2) {
+        rw = std::max(320, cfg.width / 2);
+        rh = std::max(180, cfg.height / 2);
+    } else {
+        rw = cfg.width;
+        rh = cfg.height;
+    }
+}
+
+inline const char* render_scale_label(int scale) noexcept {
+    if (scale == 1) return "540P";
+    if (scale == 2) return "360P";
+    return "720P";
+}
 
 // Fast inline integer power helpers (eliminates millions of slow std::pow calls per frame!)
 inline double fast_pow4(double x) noexcept {
@@ -517,27 +537,24 @@ inline void build_scene_props(const ShowcaseConfig& cfg, std::vector<StudioProp>
     props.clear();
     const double t = cfg.anim_time;
     if (cfg.preset == ScenePreset::SPEED_GALLERY) {
-        // 8 architectural & sculptural mixed-geometry studio props framing the Crystal Glass Gyroscope:
-        //   - 2 Gleaming Brushed-Gold Pyramids on the studio floor (refract & bend through glass!)
-        //   - 2 Mirror-Chrome Spheres (ruby & cyan)
-        //   - 2 Brushed-Silver Architectural Cylinders / Pillars
-        //   - 2 Floating Slowly-Rotating Faceted Cubes (anodized copper & cobalt)
         for (int s = 0; s < 2; ++s) {
             const double side = (s == 0) ? -1.0 : 1.0;
 
-            // Brushed-gold 4-sided pyramid resting on floor y = -1.35 (tight bounding sphere at centroid!)
+            // Static monumental brushed-gold 4-sided pyramid resting on floor y = -1.35 (baked into cache!)
             StudioProp pyr;
             pyr.kind = PropKind::PYRAMID;
             pyr.center = {side * 1.90, -1.35, -1.85};
-            pyr.rot = Mat3::from_euler_xyz(0.0, side * (0.35 + t * 0.25), 0.0);
+            pyr.rot = Mat3::from_euler_xyz(0.0, side * 0.42, 0.0);
             pyr.radius = 0.78;
             pyr.height = 1.95;
             pyr.bound_radius = 1.98;
             pyr.albedo = {0.96, 0.74, 0.22};
             pyr.reflectivity = 0.74;
+            pyr.is_static = true;
+            pyr.finalize_bounds();
             props.push_back(pyr);
 
-            // Mirror-chrome sphere resting on floor y = -1.35
+            // Static mirror-chrome sphere resting on floor y = -1.35 (baked into cache!)
             StudioProp sph;
             sph.kind = PropKind::SPHERE;
             sph.radius = 0.78;
@@ -546,9 +563,11 @@ inline void build_scene_props(const ShowcaseConfig& cfg, std::vector<StudioProp>
             sph.bound_radius = sph.radius + 1e-4;
             sph.albedo = (s == 0) ? Vec3{0.92, 0.24, 0.38} : Vec3{0.18, 0.78, 0.98};
             sph.reflectivity = 0.84;
+            sph.is_static = true;
+            sph.finalize_bounds();
             props.push_back(sph);
 
-            // Tall brushed-silver architectural cylinder/pillar
+            // Static tall brushed-silver architectural cylinder/pillar (baked into cache!)
             StudioProp cyl;
             cyl.kind = PropKind::CYLINDER;
             cyl.radius = 0.42;
@@ -558,9 +577,11 @@ inline void build_scene_props(const ShowcaseConfig& cfg, std::vector<StudioProp>
             cyl.bound_radius = std::sqrt(cyl.radius * cyl.radius + cyl.height * cyl.height) + 1e-4;
             cyl.albedo = {0.82, 0.86, 0.92};
             cyl.reflectivity = 0.76;
+            cyl.is_static = true;
+            cyl.finalize_bounds();
             props.push_back(cyl);
 
-            // Floating rotating beveled/faceted metallic cube
+            // Dynamic floating rotating faceted metallic cube
             StudioProp cub;
             cub.kind = PropKind::CUBE;
             cub.radius = 0.44;
@@ -569,10 +590,11 @@ inline void build_scene_props(const ShowcaseConfig& cfg, std::vector<StudioProp>
             cub.bound_radius = cub.radius * 1.75;
             cub.albedo = (s == 0) ? Vec3{0.94, 0.48, 0.22} : Vec3{0.28, 0.56, 0.98};
             cub.reflectivity = 0.72;
+            cub.is_static = false;
+            cub.finalize_bounds();
             props.push_back(cub);
         }
     } else if (cfg.preset == ScenePreset::SEXTIC_STAR || cfg.preset == ScenePreset::SEXTIC_HEART) {
-        // Subtle architectural pedestals/pillars framing the D=6 sextic sculptures
         for (int s = 0; s < 2; ++s) {
             const double side = (s == 0) ? -1.0 : 1.0;
             StudioProp cyl;
@@ -584,6 +606,8 @@ inline void build_scene_props(const ShowcaseConfig& cfg, std::vector<StudioProp>
             cyl.bound_radius = std::sqrt(cyl.radius * cyl.radius + cyl.height * cyl.height) + 1e-4;
             cyl.albedo = {0.78, 0.82, 0.90};
             cyl.reflectivity = 0.72;
+            cyl.is_static = true;
+            cyl.finalize_bounds();
             props.push_back(cyl);
         }
     }
@@ -621,8 +645,9 @@ public:
         std::vector<std::uint32_t>& out_fb,
         OffloadExecutor* offload = nullptr) {
         const auto frame_t0 = std::chrono::steady_clock::now();
-        const int W = cfg.width;
-        const int H = cfg.height;
+        int W = cfg.width;
+        int H = cfg.height;
+        get_render_dims(cfg, W, H);
         const std::size_t n_pix = static_cast<std::size_t>(W) * static_cast<std::size_t>(H);
         out_fb.resize(n_pix);
 
@@ -638,31 +663,26 @@ public:
         const bool need_f64_oracle = cfg.diff_microscope;
         const int optics = cfg.enable_reflections ? cfg.optics_mode : 0;
 
-        // 1) Primary ray batch + mixed analytical studio props (offloaded off solver core in parallel!)
+        // 1) Primary ray batch + dynamic props ONLY (static props & shadows baked into cache -> 0 ms/frame!)
         const auto pb_t0 = std::chrono::steady_clock::now();
         run_non_solver([&]() {
             build_scene_objects(cfg, objs_, cam, D);
             build_scene_props(cfg, props_);
-            ensure_camera_cache(W, H, cfg.preset, cam);
+            ensure_camera_cache(W, H, cfg.preset, cam, props_);
             primary_t_.assign(n_pix, 1e30f);
             primary_obj_.assign(n_pix, -1);
             prop_hit_idx_.assign(n_pix, -1);
-            prop_hit_t_.assign(n_pix, 1e30f);
+            prop_hit_t_ = cached_static_prop_t_;
             prop_hit_n_.resize(n_pix);
             if (cfg.stage_heatmap) primary_cands_.assign(n_pix, 0);
         });
-        auto run_primary_props = [&]() {
+        auto run_dynamic_props = [&]() {
             for (std::size_t pri = 0; pri < props_.size(); ++pri) {
                 const auto& pr = props_[pri];
-                const Vec3 bc = (pr.kind == PropKind::PYRAMID)
-                                    ? Vec3{pr.center.x, pr.center.y + 0.5 * pr.height, pr.center.z}
-                                    : pr.center;
-                const double br = (pr.kind == PropKind::PYRAMID)
-                                      ? (std::sqrt(2.0 * pr.radius * pr.radius + 0.25 * pr.height * pr.height) + 0.05)
-                                      : pr.bound_radius;
+                if (pr.is_static) continue; // Already baked into cached_bg_bgra_ & cached_static_prop_t_!
                 int x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;
                 project_sphere_screen_box(
-                    bc, br, cam.pos, cam_fwd_, cam_right_, cam_up_,
+                    pr.center, pr.bound_radius, cam.pos, cam_fwd_, cam_right_, cam_up_,
                     half_w_, half_h_, W, H, x0, y0, x1, y1);
                 for (int y = y0; y <= y1; ++y) {
                     const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
@@ -680,20 +700,19 @@ public:
             }
         };
         if (offload) {
-            // Overlap polynomial primary batch build (helper 0) & studio prop tracing (helper 1) simultaneously!
             offload->run_parallel(2, [&](std::size_t tid, std::size_t nt) {
                 if (nt == 1) {
                     build_primary_batch_projected(W, H, D, objs_, cam, want_soa, want_f64, need_f64_oracle, primary_batch_);
-                    run_primary_props();
+                    run_dynamic_props();
                 } else if (tid == 0) {
                     build_primary_batch_projected(W, H, D, objs_, cam, want_soa, want_f64, need_f64_oracle, primary_batch_);
                 } else {
-                    run_primary_props();
+                    run_dynamic_props();
                 }
             });
         } else {
             build_primary_batch_projected(W, H, D, objs_, cam, want_soa, want_f64, need_f64_oracle, primary_batch_);
-            run_primary_props();
+            run_dynamic_props();
         }
         const auto pb_t1 = std::chrono::steady_clock::now();
 
@@ -744,13 +763,16 @@ public:
             prop_pixels_.clear();
             for (std::size_t pi = 0; pi < n_pix; ++pi) {
                 const bool poly_hit = (primary_obj_[pi] >= 0);
-                const bool prop_hit = (prop_hit_idx_[pi] >= 0);
-                if (poly_hit && (!prop_hit || primary_t_[pi] <= prop_hit_t_[pi])) {
+                const float prop_t = prop_hit_t_[pi]; // includes BOTH baked static props & dynamic cubes!
+                if (poly_hit && primary_t_[pi] <= prop_t) {
                     hit_pixels_.push_back(pi);
-                    prop_hit_idx_[pi] = -1; // polynomial is closer than prop
-                } else if (prop_hit) {
-                    primary_obj_[pi] = -1; // prop is closer than polynomial
+                    prop_hit_idx_[pi] = -1;
+                } else if (prop_hit_idx_[pi] >= 0) {
+                    primary_obj_[pi] = -1;
                     prop_pixels_.push_back(pi);
+                } else if (poly_hit) {
+                    // Occluded by a closer baked static prop (already drawn in cached_bg_bgra_!)
+                    primary_obj_[pi] = -1;
                 }
             }
             n_hits = hit_pixels_.size();
@@ -763,12 +785,14 @@ public:
             refl_rd_x_.resize(n_hits);
             refl_rd_y_.resize(n_hits);
             refl_rd_z_.resize(n_hits);
+        });
 
+        // Parallelize surface normal + reflection ray generation across helper cores!
+        auto build_normals_range = [&](std::size_t kb, std::size_t ke) {
             const float cpx = static_cast<float>(cam_pos_.x);
             const float cpy = static_cast<float>(cam_pos_.y);
             const float cpz = static_cast<float>(cam_pos_.z);
-
-            for (std::size_t k = 0; k < n_hits; ++k) {
+            for (std::size_t k = kb; k < ke; ++k) {
                 const std::size_t pi = hit_pixels_[k];
                 const int oi = primary_obj_[pi];
                 const auto& o = objs_[static_cast<std::size_t>(oi)];
@@ -795,8 +819,16 @@ public:
                 refl_rd_y_[k] = ry * inv_l;
                 refl_rd_z_[k] = rz * inv_l;
             }
+        };
+        if (offload) {
+            offload->run_parallel(2, [&](std::size_t tid, std::size_t nt) {
+                build_normals_range((n_hits * tid) / nt, (n_hits * (tid + 1)) / nt);
+            });
+        } else {
+            build_normals_range(0, n_hits);
+        }
 
-            // Prepare glass hit index table
+        run_non_solver([&]() {
             glass_k_.clear();
             hit_glass_idx_.assign(n_hits, -1);
             if (optics >= 1 && cfg.preset != ScenePreset::DEEP_SPACE_CAD) {
@@ -817,11 +849,12 @@ public:
                 build_shadow_batch_fast(
                     W, H, D, objs_, cam, light_dir,
                     want_soa, want_f64, sec_batch_, /*include_surface_shadows=*/(optics >= 2));
-                // Also cast fast analytical shadows from the 8 studio props onto floor pixels!
+                // Only cast dynamic prop floor shadows per frame (static prop shadows are already baked!)
                 if (!props_.empty()) {
                     const double floor_y = -1.35;
                     const double inv_ly = 1.0 / light_dir.y;
                     for (const auto& pr : props_) {
+                        if (pr.is_static) continue;
                         const double dy = pr.center.y - floor_y;
                         const double s = std::max(0.0, dy) * inv_ly;
                         const Vec3 sh_center = {pr.center.x - light_dir.x * s, floor_y, pr.center.z - light_dir.z * s};
@@ -937,8 +970,8 @@ public:
                     m.solver_wall_ms += g1t.wall_ms;
                     m.solver_kernel_ms += g1t.kernel_ms;
 
-                    run_non_solver([&]() {
-                        for (std::size_t i = 0; i < sec_batch_.n; ++i) {
+                    auto resolve_glass_range = [&](std::size_t ib, std::size_t ie) {
+                        for (std::size_t i = ib; i < ie; ++i) {
                             const std::size_t gi = sec_batch_.pix_idx[i];
                             const int oi = sec_batch_.obj_idx[i];
                             const auto& o = objs_[static_cast<std::size_t>(oi)];
@@ -969,7 +1002,14 @@ public:
                                 glass_out_rd_z_[gi] = iz;
                             }
                         }
-                    });
+                    };
+                    if (offload) {
+                        offload->run_parallel(2, [&](std::size_t tid, std::size_t nt) {
+                            resolve_glass_range((sec_batch_.n * tid) / nt, (sec_batch_.n * (tid + 1)) / nt);
+                        });
+                    } else {
+                        resolve_glass_range(0, sec_batch_.n);
+                    }
 
                     // Pass G2 (FULL optics mode): also refract secondary tori behind glass!
                     // (Note: pyramids, spheres, cubes, cylinders & checkerboard ALWAYS refract in FAST+FULL!)
@@ -1303,6 +1343,7 @@ private:
     std::vector<float> primary_rd_x_, primary_rd_y_, primary_rd_z_;
     std::vector<std::uint32_t> cached_bg_bgra_;
     std::vector<std::uint32_t> cached_bg_shadow_full_;
+    std::vector<float> cached_static_prop_t_;
     std::vector<std::uint8_t> has_floor_pix_;
     std::vector<Vec3f> floor_pos_full_;
 
@@ -1336,7 +1377,7 @@ private:
     std::vector<float> glass_out_rd_x_, glass_out_rd_y_, glass_out_rd_z_;
     std::vector<float> glass_thick_, refr_t_;
 
-    void ensure_camera_cache(int W, int H, ScenePreset preset, const Camera& cam) {
+    void ensure_camera_cache(int W, int H, ScenePreset preset, const Camera& cam, const std::vector<StudioProp>& props) {
         const bool same = (W == cached_W_ && H == cached_H_ && preset == cached_preset_ &&
                            std::fabs(cam.pos.x - cam_pos_.x) < 1e-9 &&
                            std::fabs(cam.pos.y - cam_pos_.y) < 1e-9 &&
@@ -1368,12 +1409,14 @@ private:
         primary_rd_z_.resize(n_pix);
         cached_bg_bgra_.resize(n_pix);
         cached_bg_shadow_full_.assign(n_pix, 0u);
+        cached_static_prop_t_.assign(n_pix, 1e30f);
         has_floor_pix_.assign(n_pix, 0u);
         floor_pos_full_.assign(n_pix, Vec3f{0.0f, 0.0f, 0.0f});
 
         const auto& lut = global_tonemap_lut();
         const double floor_y = -1.35;
         const bool has_floor = (preset != ScenePreset::DEEP_SPACE_CAD);
+        const Vec3 light_dir = normalize({0.55, 0.85, 0.45});
 
         for (int y = 0; y < H; ++y) {
             const double v = 1.0 - 2.0 * (static_cast<double>(y) + 0.5) / static_cast<double>(H);
@@ -1407,6 +1450,88 @@ private:
                     }
                 }
                 cached_bg_bgra_[pi] = lut.pack_hdr_bgra(sky);
+            }
+        }
+
+        // Bake ALL static studio props (gold pyramids, chrome spheres, silver pillars) + their floor shadows ONCE!
+        if (!props.empty()) {
+            std::vector<StudioProp> static_props;
+            for (const auto& p : props) {
+                if (p.is_static) static_props.push_back(p);
+            }
+            if (!static_props.empty()) {
+                // 1) Bake static prop floor shadows directly into cached_bg_bgra_
+                const double inv_ly = 1.0 / light_dir.y;
+                for (const auto& pr : static_props) {
+                    const double dy = pr.center.y - floor_y;
+                    const double s = std::max(0.0, dy) * inv_ly;
+                    const Vec3 sh_center = {pr.center.x - light_dir.x * s, floor_y, pr.center.z - light_dir.z * s};
+                    const double sh_rad = pr.bound_radius * inv_ly + 0.35;
+                    int x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;
+                    project_sphere_screen_box(
+                        sh_center, sh_rad, cam.pos, cam_fwd_, cam_right_, cam_up_,
+                        half_w_, half_h_, W, H, x0, y0, x1, y1);
+                    for (int y = y0; y <= y1; ++y) {
+                        const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
+                        for (int x = x0; x <= x1; ++x) {
+                            const std::size_t pi = row + static_cast<std::size_t>(x);
+                            if (!has_floor_pix_[pi]) continue;
+                            const Vec3f pf = floor_pos_full_[pi];
+                            double tp = 0.0; Vec3 np{};
+                            if (intersect_prop_world(pr, {pf.x, pf.y, pf.z}, light_dir, 1e-4, 40.0, tp, np)) {
+                                cached_bg_bgra_[pi] = cached_bg_shadow_full_[pi];
+                                has_floor_pix_[pi] = 0u; // Already shadowed!
+                            }
+                        }
+                    }
+                }
+                // 2) Bake static prop shaded pixels + depth into cached_bg_bgra_ & cached_static_prop_t_
+                std::vector<int> s_idx(n_pix, -1);
+                std::vector<Vec3> s_n(n_pix);
+                for (std::size_t pri = 0; pri < static_props.size(); ++pri) {
+                    const auto& pr = static_props[pri];
+                    int x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;
+                    project_sphere_screen_box(
+                        {pr.bcx, pr.bcy, pr.bcz}, std::sqrt(static_cast<double>(pr.brad2)),
+                        cam.pos, cam_fwd_, cam_right_, cam_up_, half_w_, half_h_, W, H, x0, y0, x1, y1);
+                    for (int y = y0; y <= y1; ++y) {
+                        const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
+                        for (int x = x0; x <= x1; ++x) {
+                            const std::size_t pi = row + static_cast<std::size_t>(x);
+                            double tp = 0.0; Vec3 np{};
+                            if (intersect_prop_world(pr, cam.pos, primary_rd_[pi], 1e-4, static_cast<double>(cached_static_prop_t_[pi]), tp, np)) {
+                                cached_static_prop_t_[pi] = static_cast<float>(tp);
+                                s_idx[pi] = static_cast<int>(pri);
+                                s_n[pi] = np;
+                            }
+                        }
+                    }
+                }
+                for (std::size_t pi = 0; pi < n_pix; ++pi) {
+                    if (s_idx[pi] < 0) continue;
+                    has_floor_pix_[pi] = 0u; // Occluded by static prop!
+                    const auto& pr = static_props[static_cast<std::size_t>(s_idx[pi])];
+                    const Vec3 hp = cam.pos + primary_rd_[pi] * static_cast<double>(cached_static_prop_t_[pi]);
+                    Vec3 n = s_n[pi];
+                    if (dot(n, primary_rd_[pi]) > 0.0) n = -n;
+                    const bool sh = trace_studio_props_any(static_props, hp + n * 2e-3, light_dir, 1e-4, 40.0);
+                    Vec3 col = shade_prop_surface(pr, hp, n, primary_rd_[pi], sh, light_dir);
+                    if (pr.reflectivity > 0.2) {
+                        const Vec3 rrd = normalize(reflect(primary_rd_[pi], n));
+                        const Vec3 rro = hp + n * 2e-3;
+                        const PropHit rph = trace_studio_props(static_props, rro, rrd, 1e-4, 40.0);
+                        if (rph.idx >= 0) {
+                            const Vec3 rcol = shade_prop_surface(
+                                static_props[static_cast<std::size_t>(rph.idx)],
+                                rro + rrd * static_cast<double>(rph.t), rph.normal, rrd, false, light_dir);
+                            col = col * (1.0 - 0.30 * pr.reflectivity) + rcol * (0.50 * pr.reflectivity);
+                        } else if (has_floor && rrd.y < -1e-4) {
+                            const Vec3 fcol = evaluate_env_or_floor(rro, rrd, true);
+                            col = col * (1.0 - 0.20 * pr.reflectivity) + fcol * (0.35 * pr.reflectivity);
+                        }
+                    }
+                    cached_bg_bgra_[pi] = lut.pack_hdr_bgra(col);
+                }
             }
         }
     }
@@ -2272,9 +2397,10 @@ inline void draw_showcase_hud(
         draw_rect_border(fb, W, H, L.right_solver.x, L.right_solver.y, L.right_solver.w, L.right_solver.h,
                          56, 225, 165, hov == UiControlId::RIGHT_SOLVER ? 255 : 190);
 
-        // Row 1: Diff Microscope, Stage Heatmap, Split/Full View, Play/Pause
+        // Row 1: Diff Microscope, Stage Heatmap, Resolution Scale, Split/Full View, Play/Pause
         draw_ui_button(fb, W, H, L.toggle_diff, "DIFF", cfg.diff_microscope, hov == UiControlId::TOGGLE_DIFF, 255, 72, 120);
         draw_ui_button(fb, W, H, L.toggle_heat, "HEAT", cfg.stage_heatmap, hov == UiControlId::TOGGLE_HEAT, 250, 185, 45);
+        draw_ui_button(fb, W, H, L.cycle_res, render_scale_label(cfg.render_scale), cfg.render_scale > 0, hov == UiControlId::CYCLE_RES, 150, 130, 255);
         const char* view_lbl = cfg.split_mode ? "SPLIT" : (cfg.fullscreen_right ? "FULL-R" : "FULL-L");
         draw_ui_button(fb, W, H, L.cycle_view, view_lbl, !cfg.split_mode, hov == UiControlId::CYCLE_VIEW, 90, 185, 255);
         draw_ui_button(fb, W, H, L.toggle_pause, cfg.paused ? "PAUSED" : "PLAY", cfg.paused, hov == UiControlId::TOGGLE_PAUSE, 250, 175, 55);
@@ -2357,6 +2483,80 @@ inline void draw_showcase_hud(
 }
 
 // ============================================================================
+// Fast SWAR Bilinear / Copy Region Blitter (keeps HUD & Split Line native 720p
+// while internal ray-tracing resolution switches seamlessly 720P / 540P / 360P!)
+// ============================================================================
+inline std::uint32_t lerp_bgra_u8(std::uint32_t a, std::uint32_t b, std::uint32_t t) {
+    const std::uint32_t rb_a = a & 0x00FF00FFu;
+    const std::uint32_t rb_b = b & 0x00FF00FFu;
+    const std::uint32_t g_a  = a & 0x0000FF00u;
+    const std::uint32_t g_b  = b & 0x0000FF00u;
+    const std::uint32_t inv  = 256u - t;
+    const std::uint32_t rb   = ((rb_a * inv + rb_b * t + 0x00800080u) >> 8) & 0x00FF00FFu;
+    const std::uint32_t g    = ((g_a * inv + g_b * t + 0x00008000u) >> 8) & 0x0000FF00u;
+    return 0xFF000000u | rb | g;
+}
+
+inline void blit_region_scaled(
+    const std::uint32_t* src, int sw, int sh,
+    std::uint32_t* dst, int dw, int dh,
+    int x0, int x1) {
+    if (!src || !dst || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    x0 = std::max(0, x0);
+    x1 = std::min(dw, x1);
+    if (x0 >= x1) return;
+
+    if (sw == dw && sh == dh) {
+        const std::size_t cnt = static_cast<std::size_t>(x1 - x0);
+        if (x0 == 0 && x1 == dw) {
+            std::memcpy(dst, src, static_cast<std::size_t>(dw) * static_cast<std::size_t>(dh) * sizeof(std::uint32_t));
+        } else {
+            for (int y = 0; y < dh; ++y) {
+                const std::size_t off = static_cast<std::size_t>(y) * static_cast<std::size_t>(dw) + static_cast<std::size_t>(x0);
+                std::memcpy(dst + off, src + off, cnt * sizeof(std::uint32_t));
+            }
+        }
+        return;
+    }
+
+    const int span = x1 - x0;
+    std::vector<int> sx0_lut(static_cast<std::size_t>(span));
+    std::vector<int> sx1_lut(static_cast<std::size_t>(span));
+    std::vector<std::uint32_t> wx_lut(static_cast<std::size_t>(span));
+    const double scale_x = static_cast<double>(sw) / static_cast<double>(dw);
+    const double scale_y = static_cast<double>(sh) / static_cast<double>(dh);
+    for (int i = 0; i < span; ++i) {
+        const double fx = std::max(0.0, std::min(static_cast<double>(sw - 1), (static_cast<double>(x0 + i) + 0.5) * scale_x - 0.5));
+        const int ix0 = static_cast<int>(fx);
+        const int ix1 = std::min(sw - 1, ix0 + 1);
+        sx0_lut[static_cast<std::size_t>(i)] = ix0;
+        sx1_lut[static_cast<std::size_t>(i)] = ix1;
+        wx_lut[static_cast<std::size_t>(i)] = static_cast<std::uint32_t>((fx - static_cast<double>(ix0)) * 256.0 + 0.5);
+    }
+
+    const int* sx0p = sx0_lut.data();
+    const int* sx1p = sx1_lut.data();
+    const std::uint32_t* wxp = wx_lut.data();
+    for (int y = 0; y < dh; ++y) {
+        const double fy = std::max(0.0, std::min(static_cast<double>(sh - 1), (static_cast<double>(y) + 0.5) * scale_y - 0.5));
+        const int iy0 = static_cast<int>(fy);
+        const int iy1 = std::min(sh - 1, iy0 + 1);
+        const std::uint32_t wy = static_cast<std::uint32_t>((fy - static_cast<double>(iy0)) * 256.0 + 0.5);
+        const std::uint32_t* r0 = src + static_cast<std::size_t>(iy0) * static_cast<std::size_t>(sw);
+        const std::uint32_t* r1 = src + static_cast<std::size_t>(iy1) * static_cast<std::size_t>(sw);
+        std::uint32_t* drow = dst + static_cast<std::size_t>(y) * static_cast<std::size_t>(dw) + static_cast<std::size_t>(x0);
+        for (int i = 0; i < span; ++i) {
+            const int ix0 = sx0p[i];
+            const int ix1 = sx1p[i];
+            const std::uint32_t wx = wxp[i];
+            const std::uint32_t top = lerp_bgra_u8(r0[ix0], r0[ix1], wx);
+            const std::uint32_t bot = lerp_bgra_u8(r1[ix0], r1[ix1], wx);
+            drow[i] = lerp_bgra_u8(top, bot, wy);
+        }
+    }
+}
+
+// ============================================================================
 // ShowcaseRenderer — synchronous dual-side renderer (used by --headless --verify)
 // ============================================================================
 class ShowcaseRenderer {
@@ -2367,6 +2567,8 @@ public:
         std::vector<std::uint32_t>& fb_bgra) {
         const int W = cfg.width;
         const int H = cfg.height;
+        int rw = W, rh = H;
+        get_render_dims(cfg, rw, rh);
         const std::size_t n_pix = static_cast<std::size_t>(W) * static_cast<std::size_t>(H);
         fb_bgra.resize(n_pix);
 
@@ -2394,14 +2596,8 @@ public:
         const int split_x = cfg.split_mode
                                 ? std::max(0, std::min(W, static_cast<int>(cfg.split_frac * W)))
                                 : (cfg.fullscreen_right ? 0 : W);
-        for (int y = 0; y < H; ++y) {
-            const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
-            for (int x = 0; x < W; ++x) {
-                fb_bgra[row + static_cast<std::size_t>(x)] =
-                    (x < split_x) ? left_fb_[row + static_cast<std::size_t>(x)]
-                                  : right_fb_[row + static_cast<std::size_t>(x)];
-            }
-        }
+        blit_region_scaled(left_fb_.data(), rw, rh, fb_bgra.data(), W, H, 0, split_x);
+        blit_region_scaled(right_fb_.data(), rw, rh, fb_bgra.data(), W, H, split_x, W);
         if (cfg.split_mode && split_x > 1 && split_x < W - 2) {
             for (int y = 0; y < H; ++y) {
                 blend_pixel(fb_bgra.data(), W, H, split_x - 1, y, 0, 0, 0, 180);
