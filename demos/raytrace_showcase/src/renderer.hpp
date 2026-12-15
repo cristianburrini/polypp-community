@@ -2244,24 +2244,40 @@ inline void draw_showcase_hud(
     // LEFT CARD
     fill_rect_alpha(fb, W, H, 12, 42, card_w, card_h, 14, 14, 22, 224);
     draw_rect_border(fb, W, H, 12, 42, card_w, card_h, 240, 88, 72, 235);
-    if (async_pinned_mode && left.pinned_core >= 0) {
+    const bool l_cuda = solver_is_cuda(cfg.left_solver);
+    if (async_pinned_mode && left.pinned_core >= 0 && !l_cuda) {
         std::snprintf(buf, sizeof(buf), "LEFT: %s  [CORE #%d]",
                       solver_name(cfg.left_solver, true), left.pinned_core);
     } else {
-        std::snprintf(buf, sizeof(buf), "LEFT: %s", solver_name(cfg.left_solver, false));
+        std::snprintf(buf, sizeof(buf), "LEFT: %s", solver_name(cfg.left_solver, async_pinned_mode));
     }
     draw_text(fb, W, H, 22, 50, 1, buf, 255, 135, 115);
 
     const double l_ms = std::max(0.001, left.solver_kernel_ms);
     const double l_fps = async_pinned_mode
                              ? left.actual_fps
-                             : (1000.0 / std::max(0.01, left.solver_wall_ms));
+                             : (1000.0 / std::max(0.01, l_cuda ? left.solver_kernel_ms : left.solver_wall_ms));
     const double l_mrays = (static_cast<double>(left.rays_tested) / (l_ms * 1e-3)) / 1e6;
-    std::snprintf(buf, sizeof(buf), "FPS: %5.1f | SOLVE: %5.1f MS", l_fps, left.solver_wall_ms);
+    if (l_cuda) {
+        std::snprintf(buf, sizeof(buf), "FPS: %5.1f | CUDA: %4.2f MS", l_fps, left.solver_kernel_ms);
+    } else {
+        std::snprintf(buf, sizeof(buf), "FPS: %5.1f | SOLVE: %5.1f MS", l_fps, left.solver_wall_ms);
+    }
     draw_text(fb, W, H, 22, 66, 2, buf, 245, 245, 250);
 
-    std::snprintf(buf, sizeof(buf), "THROUGHPUT: %6.1f M RAYS/S (%zu RAYS | FRAME %4.1f MS)",
-                  l_mrays, left.rays_tested, left.total_frame_ms);
+    if (l_cuda) {
+        const double l_cpu_ms = std::max(0.0, left.total_frame_ms - left.solver_wall_ms);
+        if (l_mrays >= 1000.0) {
+            std::snprintf(buf, sizeof(buf), "CUDA %4.2fMS (E2E %4.1f) | CPU %4.1fMS | %4.2f B/S",
+                          left.solver_kernel_ms, left.solver_wall_ms, l_cpu_ms, l_mrays / 1000.0);
+        } else {
+            std::snprintf(buf, sizeof(buf), "CUDA %4.2fMS (E2E %4.1f) | CPU %4.1fMS | %5.1f M/S",
+                          left.solver_kernel_ms, left.solver_wall_ms, l_cpu_ms, l_mrays);
+        }
+    } else {
+        std::snprintf(buf, sizeof(buf), "THROUGHPUT: %6.1f M RAYS/S (%zu RAYS | FRAME %4.1f MS)",
+                      l_mrays, left.rays_tested, left.total_frame_ms);
+    }
     draw_text(fb, W, H, 22, 90, 1, buf, 185, 200, 220);
 
     int l_next_y = 108;
@@ -2281,7 +2297,8 @@ inline void draw_showcase_hud(
     const int rx = W - card_w - 12;
     fill_rect_alpha(fb, W, H, rx, 42, card_w, card_h, 12, 24, 22, 224);
     draw_rect_border(fb, W, H, rx, 42, card_w, card_h, 48, 225, 155, 235);
-    if (async_pinned_mode && right.pinned_core >= 0 && !solver_is_cuda(cfg.right_solver)) {
+    const bool r_cuda = solver_is_cuda(cfg.right_solver);
+    if (async_pinned_mode && right.pinned_core >= 0 && !r_cuda) {
         std::snprintf(buf, sizeof(buf), "RIGHT: %s  [CORE #%d]",
                       solver_name(cfg.right_solver, true), right.pinned_core);
     } else {
@@ -2292,17 +2309,25 @@ inline void draw_showcase_hud(
     const double r_ms = std::max(0.001, right.solver_kernel_ms);
     const double r_fps = async_pinned_mode
                              ? right.actual_fps
-                             : (1000.0 / std::max(0.01, right.solver_kernel_ms));
+                             : (1000.0 / std::max(0.01, r_cuda ? right.solver_kernel_ms : right.solver_wall_ms));
     const double r_mrays = (static_cast<double>(right.rays_tested) / (r_ms * 1e-3)) / 1e6;
-    if (std::fabs(right.solver_wall_ms - right.solver_kernel_ms) > 0.25) {
-        std::snprintf(buf, sizeof(buf), "GPU: %5.2f MS | E2E: %5.2f MS",
-                      right.solver_kernel_ms, right.solver_wall_ms);
+    if (r_cuda) {
+        std::snprintf(buf, sizeof(buf), "FPS: %5.1f | CUDA: %4.2f MS", r_fps, right.solver_kernel_ms);
     } else {
         std::snprintf(buf, sizeof(buf), "FPS: %5.1f | SOLVE: %5.1f MS", r_fps, right.solver_kernel_ms);
     }
     draw_text(fb, W, H, rx + 10, 66, 2, buf, 245, 255, 250);
 
-    if (r_mrays >= 1000.0) {
+    if (r_cuda) {
+        const double r_cpu_ms = std::max(0.0, right.total_frame_ms - right.solver_wall_ms);
+        if (r_mrays >= 1000.0) {
+            std::snprintf(buf, sizeof(buf), "CUDA %4.2fMS (E2E %4.1f) | CPU %4.1fMS | %4.2f B/S",
+                          right.solver_kernel_ms, right.solver_wall_ms, r_cpu_ms, r_mrays / 1000.0);
+        } else {
+            std::snprintf(buf, sizeof(buf), "CUDA %4.2fMS (E2E %4.1f) | CPU %4.1fMS | %5.1f M/S",
+                          right.solver_kernel_ms, right.solver_wall_ms, r_cpu_ms, r_mrays);
+        }
+    } else if (r_mrays >= 1000.0) {
         std::snprintf(buf, sizeof(buf), "THROUGHPUT: %5.2f B RAYS/S (%zu RAYS | FRAME %4.1f MS)",
                       r_mrays / 1000.0, right.rays_tested, right.total_frame_ms);
     } else {
@@ -2324,46 +2349,69 @@ inline void draw_showcase_hud(
         draw_text(fb, W, H, rx + 10, r_next_y, 1, buf, 100, 255, 165);
     }
 
-    // Center Speedup / Efficiency / Precision Pill
-    const double speedup = l_ms / r_ms;
+    // Center Speedup / Efficiency / Precision Pill (explicitly states RIGHT vs LEFT winner!)
+    const bool right_faster = (r_ms <= l_ms);
+    const double win_speedup = right_faster ? (l_ms / r_ms) : (r_ms / l_ms);
+    const char* fast_side = right_faster ? "RIGHT" : "LEFT";
     const int pill_w = 280;
     const int pill_x = (W - pill_w) / 2;
     if (W >= 1040) {
-        fill_rect_alpha(fb, W, H, pill_x, 42, pill_w, 54, 12, 36, 28, 232);
-        draw_rect_border(fb, W, H, pill_x, 42, pill_w, 54, 70, 245, 175, 240);
-        if (cfg.diff_microscope && left.false_miss_pixels > right.false_miss_pixels) {
-            if (right.false_miss_pixels == 0) {
-                std::snprintf(buf, sizeof(buf), "0 HOLES (VS %zu)", left.false_miss_pixels);
+        bool pill_right_win = right_faster;
+        char head_buf[128];
+        char sub_buf[128] = "";
+
+        if (cfg.diff_microscope && left.false_miss_pixels != right.false_miss_pixels) {
+            const bool r_fewer = (right.false_miss_pixels < left.false_miss_pixels);
+            pill_right_win = r_fewer;
+            const std::size_t lo_h = r_fewer ? right.false_miss_pixels : left.false_miss_pixels;
+            const std::size_t hi_h = r_fewer ? left.false_miss_pixels : right.false_miss_pixels;
+            const char* h_side = r_fewer ? "R" : "L";
+            if (lo_h == 0) {
+                std::snprintf(head_buf, sizeof(head_buf), "%s: 0 HOLES (VS %zu)", h_side, hi_h);
             } else {
-                const double ratio = static_cast<double>(left.false_miss_pixels) /
-                                     static_cast<double>(right.false_miss_pixels);
-                std::snprintf(buf, sizeof(buf), "%4.1fX FEWER HOLES", ratio);
+                const double ratio = static_cast<double>(hi_h) / static_cast<double>(lo_h);
+                std::snprintf(head_buf, sizeof(head_buf), "%s: %4.1fX FEWER HOLES", h_side, ratio);
             }
-            const int tw = static_cast<int>(std::strlen(buf)) * 12;
-            draw_text(fb, W, H, pill_x + std::max(8, (pill_w - tw) / 2), 50, 2, buf, 110, 255, 180);
-            std::snprintf(buf, sizeof(buf), "SOLVER: %4.1fX FASTER", speedup);
-            const int sw = static_cast<int>(std::strlen(buf)) * 6;
-            draw_text(fb, W, H, pill_x + (pill_w - sw) / 2, 76, 1, buf, 210, 245, 230);
+            std::snprintf(sub_buf, sizeof(sub_buf), "%s SOLVER: %4.1fX FASTER", fast_side, win_speedup);
         } else if (async_pinned_mode && cfg.pace_mode != PaceMode::UNCAPPED &&
-                   right.thread_cpu_pct > 1.0 && left.thread_cpu_pct > right.thread_cpu_pct * 1.15) {
-            const double cpu_ratio = left.thread_cpu_pct / std::max(1.0, right.thread_cpu_pct);
-            std::snprintf(buf, sizeof(buf), "%4.1fX LESS CPU", cpu_ratio);
-            const int tw = static_cast<int>(std::strlen(buf)) * 12;
-            draw_text(fb, W, H, pill_x + std::max(8, (pill_w - tw) / 2), 50, 2, buf, 100, 255, 180);
-            std::snprintf(buf, sizeof(buf), "CORE #%d %.0f%% VS CORE #%d %.0f%%",
-                          std::max(0, right.pinned_core), right.thread_cpu_pct,
-                          std::max(0, left.pinned_core), left.thread_cpu_pct);
-            const int sw = static_cast<int>(std::strlen(buf)) * 6;
-            draw_text(fb, W, H, pill_x + std::max(6, (pill_w - sw) / 2), 76, 1, buf, 210, 245, 230);
+                   std::min(left.thread_cpu_pct, right.thread_cpu_pct) > 1.0 &&
+                   std::max(left.thread_cpu_pct, right.thread_cpu_pct) >
+                       std::min(left.thread_cpu_pct, right.thread_cpu_pct) * 1.15) {
+            const bool r_less_cpu = (right.thread_cpu_pct <= left.thread_cpu_pct);
+            pill_right_win = r_less_cpu;
+            const double lo_c = std::max(1.0, r_less_cpu ? right.thread_cpu_pct : left.thread_cpu_pct);
+            const double hi_c = r_less_cpu ? left.thread_cpu_pct : right.thread_cpu_pct;
+            std::snprintf(head_buf, sizeof(head_buf), "%s: %4.1fX LESS CPU",
+                          r_less_cpu ? "RIGHT" : "LEFT", hi_c / lo_c);
+            std::snprintf(sub_buf, sizeof(sub_buf), "L #%d %.0f%% VS R #%d %.0f%%",
+                          std::max(0, left.pinned_core), left.thread_cpu_pct,
+                          std::max(0, right.pinned_core), right.thread_cpu_pct);
         } else {
-            std::snprintf(buf, sizeof(buf), "POLYPP: %4.1fX FASTER", speedup);
-            const int tw = static_cast<int>(std::strlen(buf)) * 12;
-            draw_text(fb, W, H, pill_x + std::max(8, (pill_w - tw) / 2), 50, 2, buf, 100, 255, 180);
+            pill_right_win = right_faster;
+            std::snprintf(head_buf, sizeof(head_buf), "%s: %4.1fX FASTER", fast_side, win_speedup);
             if (async_pinned_mode) {
-                std::snprintf(buf, sizeof(buf), "%.1f FPS VS %.1f FPS", r_fps, l_fps);
-                const int sw = static_cast<int>(std::strlen(buf)) * 6;
-                draw_text(fb, W, H, pill_x + std::max(6, (pill_w - sw) / 2), 76, 1, buf, 210, 245, 230);
+                std::snprintf(sub_buf, sizeof(sub_buf), "L %.1f FPS VS R %.1f FPS", l_fps, r_fps);
+            } else {
+                std::snprintf(sub_buf, sizeof(sub_buf), "L %.1f MS VS R %.1f MS", l_ms, r_ms);
             }
+        }
+
+        const std::uint8_t br = pill_right_win ? 70 : 240;
+        const std::uint8_t bg = pill_right_win ? 245 : 96;
+        const std::uint8_t bb = pill_right_win ? 175 : 80;
+        const std::uint8_t fr = pill_right_win ? 12 : 38;
+        const std::uint8_t fg = pill_right_win ? 36 : 16;
+        const std::uint8_t fb_c = pill_right_win ? 28 : 18;
+        fill_rect_alpha(fb, W, H, pill_x, 42, pill_w, 54, fr, fg, fb_c, 232);
+        draw_rect_border(fb, W, H, pill_x, 42, pill_w, 54, br, bg, bb, 240);
+
+        const int tw = static_cast<int>(std::strlen(head_buf)) * 12;
+        draw_text(fb, W, H, pill_x + std::max(6, (pill_w - tw) / 2), 50, 2, head_buf,
+                  pill_right_win ? 105 : 255, pill_right_win ? 255 : 145, pill_right_win ? 180 : 125);
+        if (sub_buf[0] != '\0') {
+            const int sw = static_cast<int>(std::strlen(sub_buf)) * 6;
+            draw_text(fb, W, H, pill_x + std::max(6, (pill_w - sw) / 2), 76, 1, sub_buf,
+                      pill_right_win ? 210 : 245, pill_right_win ? 245 : 215, pill_right_win ? 230 : 210);
         }
     }
 
