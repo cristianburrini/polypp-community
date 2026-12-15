@@ -374,7 +374,7 @@ int run_headless(ShowcaseConfig cfg, const std::string& out_dir, bool verify) {
 
         pcfg.diff_microscope = true;
         RenderResult r_diff = renderer.render_frame(pcfg, ctx, fb);
-        if (!out_dir.empty() && (p == ScenePreset::GRAZING_RIM || p == ScenePreset::DEEP_SPACE_CAD)) {
+        if (!out_dir.empty() && (p == ScenePreset::GRAZING_RIM || p == ScenePreset::DEEP_SPACE_CAD || p == ScenePreset::SEXTIC_HEART)) {
             write_png_rgb(out_dir + "/" + preset_slug(p) + "_diff.png", pcfg.width, pcfg.height, fb.data());
         }
 
@@ -382,12 +382,13 @@ int run_headless(ShowcaseConfig cfg, const std::string& out_dir, bool verify) {
         const double l_mrays = (static_cast<double>(r_norm.left.rays_tested) / (std::max(1e-4, r_norm.left.solver_kernel_ms) * 1e-3)) / 1e6;
         const double r_mrays = (static_cast<double>(r_norm.right.rays_tested) / (std::max(1e-4, r_norm.right.solver_kernel_ms) * 1e-3)) / 1e6;
 
-        std::printf("%-30s | D=%d | Rays=%7zu | Left: %6.2fms (%6.1f M/s) | Right: %6.2fms (%7.1f M/s) | Speedup: %6.2fx | Holes L=%4zu R=%4zu | Banding L=%5zu R=%5zu\n",
+        std::printf("%-30s | D=%d | Rays=%7zu | Left: %6.2fms (%6.1f M/s) | Right: %6.2fms (%7.1f M/s) | Speedup: %6.2fx | Holes L=%4zu R=%4zu | Ghosts L=%4zu R=%4zu | Banding L=%5zu R=%5zu\n",
                     preset_slug(p), r_norm.degree, r_norm.total_rays_per_solver,
                     r_norm.left.solver_kernel_ms, l_mrays,
                     r_norm.right.solver_kernel_ms, r_mrays,
                     speedup,
                     r_diff.left.false_miss_pixels, r_diff.right.false_miss_pixels,
+                    r_diff.left.false_hit_pixels, r_diff.right.false_hit_pixels,
                     r_diff.left.high_err_pixels, r_diff.right.high_err_pixels);
 
         reports.push_back({preset_slug(p), r_norm.degree, pcfg.left_solver, pcfg.right_solver, r_norm});
@@ -450,6 +451,12 @@ int run_headless(ShowcaseConfig cfg, const std::string& out_dir, bool verify) {
         if (grazing.res.right.false_miss_pixels > grazing.res.left.false_miss_pixels) {
             std::fprintf(stderr, "VERIFY FAILED: right solver had more grazing holes (%zu > %zu)\n",
                          grazing.res.right.false_miss_pixels, grazing.res.left.false_miss_pixels);
+            return 1;
+        }
+        const auto& heart = reports[4];
+        if (heart.res.right.false_hit_pixels > heart.res.left.false_hit_pixels * 2 + 200) {
+            std::fprintf(stderr, "VERIFY FAILED: right solver had excessive ghost hits on Taubin Heart (%zu vs left %zu)\n",
+                         heart.res.right.false_hit_pixels, heart.res.left.false_hit_pixels);
             return 1;
         }
 
