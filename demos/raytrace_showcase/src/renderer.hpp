@@ -5,6 +5,7 @@
 #include "hud_font.hpp"
 #include "math3d.hpp"
 #include "solvers.hpp"
+#include "ui_panel.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1820,7 +1821,8 @@ inline void draw_showcase_hud(
     bool async_pinned_mode,
     const std::deque<double>& left_hist,
     const std::deque<double>& right_hist,
-    std::uint32_t* fb, int W, int H) {
+    std::uint32_t* fb, int W, int H,
+    const UiInteractionState* ui_state = nullptr) {
     char buf[256];
 
     // Top Title Bar
@@ -1968,35 +1970,113 @@ inline void draw_showcase_hud(
         }
     }
 
-    // Bottom Controls & Sparkline
-    fill_rect_alpha(fb, W, H, 0, H - 42, W, 42, 10, 14, 22, 224);
-    std::string mode_tag = cfg.diff_microscope
-                               ? "[DIFF MICROSCOPE: RED=HOLE MAGENTA=GHOST YELLOW=ERR]  [M] EXIT  [DRAG] WIPE"
-                               : (cfg.stage_heatmap
-                                      ? "[STAGE HEATMAP: BLUE=STAGE1-MISS CYAN=HIT GOLD=MULTI]  [H] EXIT  [DRAG] WIPE"
-                                      : (async_pinned_mode
-                                             ? "[1-5] PRESET [L/R] SOLVER [F] PACE [UP/DN] FPS [G] GLASS [B] REFL [+/-] LOAD [M] DIFF [H] HEAT [DRAG] WIPE [S] PNG"
-                                             : "[1-5] PRESETS  [L/R] SOLVERS  [M] DIFF MICROSCOPE  [H] HEATMAP  [TAB] FULL  [DRAG] WIPE  [S] PNG"));
-    draw_text(fb, W, H, 12, H - 28, 1, mode_tag, 200, 216, 236);
+    // Bottom Interactive Settings Panel (interactive mode) or compact status bar (headless mode)
+    if (async_pinned_mode && W >= 1040) {
+        const UiPanelLayout L = UiPanelLayout::compute(W, H);
+        const UiControlId hov = ui_state ? ui_state->hover : UiControlId::NONE;
+        const bool flash_save = (ui_state && ui_state->save_flash_frames > 0);
 
-    if (left_hist.size() >= 2 && W >= 800) {
-        const int gx = W - 160, gy = H - 36, gw = 148, gh = 30;
-        fill_rect_alpha(fb, W, H, gx, gy, gw, gh, 20, 26, 38, 220);
-        draw_rect_border(fb, W, H, gx, gy, gw, gh, 70, 86, 112, 180);
-        double max_v = 1.0;
-        for (double v : left_hist) max_v = std::max(max_v, v);
-        for (double v : right_hist) max_v = std::max(max_v, v);
-        const std::size_t n = std::min(left_hist.size(), right_hist.size());
-        for (std::size_t i = 1; i < n; ++i) {
-            const int x0 = gx + 2 + static_cast<int>((i - 1) * (gw - 4) / 140);
-            const int x1 = gx + 2 + static_cast<int>(i * (gw - 4) / 140);
-            const int ly0 = gy + gh - 2 - static_cast<int>((left_hist[i - 1] / max_v) * (gh - 4));
-            const int ly1 = gy + gh - 2 - static_cast<int>((left_hist[i] / max_v) * (gh - 4));
-            const int ry0 = gy + gh - 2 - static_cast<int>((right_hist[i - 1] / max_v) * (gh - 4));
-            const int ry1 = gy + gh - 2 - static_cast<int>((right_hist[i] / max_v) * (gh - 4));
-            draw_line(fb, W, H, x0, ly0, x1, ly1, 250, 95, 85);
-            draw_line(fb, W, H, x0, ry0, x1, ry1, 70, 245, 165);
+        fill_rect_alpha(fb, W, H, L.panel.x, L.panel.y, L.panel.w, L.panel.h, 11, 15, 24, 240);
+        // Subtle top luminous separator line
+        fill_rect_alpha(fb, W, H, 0, L.panel.y, W, 1, 74, 108, 150, 230);
+
+        // Row 1: 5 Scene Preset Pills
+        const char* p_labels[5] = {"1: GLASS", "2: GRAZE", "3: CAD22", "4: STAR6", "5: HEART"};
+        for (int i = 0; i < 5; ++i) {
+            const auto cid = static_cast<UiControlId>(static_cast<int>(UiControlId::PRESET_1) + i);
+            draw_ui_button(fb, W, H, L.preset[i], p_labels[i],
+                           static_cast<int>(cfg.preset) == i, hov == cid,
+                           56, 225, 165);
         }
+
+        // Row 1: Left & Right Solver Cycle Buttons
+        std::snprintf(buf, sizeof(buf), "L: %s", solver_button_label(cfg.left_solver));
+        draw_ui_button(fb, W, H, L.left_solver, buf, false, hov == UiControlId::LEFT_SOLVER, 240, 95, 80);
+        draw_rect_border(fb, W, H, L.left_solver.x, L.left_solver.y, L.left_solver.w, L.left_solver.h,
+                         230, 92, 76, hov == UiControlId::LEFT_SOLVER ? 255 : 190);
+
+        std::snprintf(buf, sizeof(buf), "R: %s", solver_button_label(cfg.right_solver));
+        draw_ui_button(fb, W, H, L.right_solver, buf, false, hov == UiControlId::RIGHT_SOLVER, 56, 225, 165);
+        draw_rect_border(fb, W, H, L.right_solver.x, L.right_solver.y, L.right_solver.w, L.right_solver.h,
+                         56, 225, 165, hov == UiControlId::RIGHT_SOLVER ? 255 : 190);
+
+        // Row 1: Diff Microscope, Stage Heatmap, Split/Full View, Play/Pause
+        draw_ui_button(fb, W, H, L.toggle_diff, "DIFF", cfg.diff_microscope, hov == UiControlId::TOGGLE_DIFF, 255, 72, 120);
+        draw_ui_button(fb, W, H, L.toggle_heat, "HEAT", cfg.stage_heatmap, hov == UiControlId::TOGGLE_HEAT, 250, 185, 45);
+        const char* view_lbl = cfg.split_mode ? "SPLIT" : (cfg.fullscreen_right ? "FULL-R" : "FULL-L");
+        draw_ui_button(fb, W, H, L.cycle_view, view_lbl, !cfg.split_mode, hov == UiControlId::CYCLE_VIEW, 90, 185, 255);
+        draw_ui_button(fb, W, H, L.toggle_pause, cfg.paused ? "PAUSED" : "PLAY", cfg.paused, hov == UiControlId::TOGGLE_PAUSE, 250, 175, 55);
+
+        // Row 2: 3-Way Pace Mode Radio
+        draw_ui_button(fb, W, H, L.pace_auto, "AUTO 80%", cfg.pace_mode == PaceMode::AUTO_80_PCT, hov == UiControlId::PACE_AUTO, 56, 225, 165);
+        draw_ui_button(fb, W, H, L.pace_fixed, "FIXED", cfg.pace_mode == PaceMode::FIXED_FPS, hov == UiControlId::PACE_FIXED, 80, 195, 255);
+        draw_ui_button(fb, W, H, L.pace_uncapped, "UNCAPPED", cfg.pace_mode == PaceMode::UNCAPPED, hov == UiControlId::PACE_UNCAPPED, 250, 145, 55);
+
+        // Row 2: Draggable Target FPS Slider (5..60 FPS)
+        const double shown_fps = (cfg.pace_mode == PaceMode::UNCAPPED) ? 60.0 : cfg.target_fps;
+        const double fps_frac = (shown_fps - 5.0) / 55.0;
+        if (cfg.pace_mode == PaceMode::UNCAPPED) {
+            std::snprintf(buf, sizeof(buf), "FPS: MAX");
+        } else {
+            std::snprintf(buf, sizeof(buf), "FPS: %2.0f", shown_fps);
+        }
+        draw_ui_slider(fb, W, H, L.slider_fps, L.slider_fps_track, buf, fps_frac,
+                       cfg.pace_mode == PaceMode::FIXED_FPS,
+                       hov == UiControlId::SLIDER_FPS || (ui_state && ui_state->active_drag == UiControlId::SLIDER_FPS),
+                       80, 210, 255);
+
+        // Row 2: Draggable Polynomial Workload Slider (1X..6X)
+        std::snprintf(buf, sizeof(buf), "LOAD: %dX", cfg.workload_mult);
+        const double load_frac = static_cast<double>(cfg.workload_mult - 1) / 5.0;
+        draw_ui_slider(fb, W, H, L.slider_load, L.slider_load_track, buf, load_frac,
+                       cfg.workload_mult > 1,
+                       hov == UiControlId::SLIDER_LOAD || (ui_state && ui_state->active_drag == UiControlId::SLIDER_LOAD),
+                       245, 165, 55);
+
+        // Row 2: Crystal Glass & Reflections/Shadows Toggles + Save PNG Button
+        draw_ui_button(fb, W, H, L.toggle_glass, cfg.enable_glass ? "GLASS: ON" : "GLASS: OFF",
+                       cfg.enable_glass, hov == UiControlId::TOGGLE_GLASS, 65, 215, 250);
+        draw_ui_button(fb, W, H, L.toggle_refl, cfg.enable_reflections ? "REFL/SH: ON" : "REFL/SH: OFF",
+                       cfg.enable_reflections, hov == UiControlId::TOGGLE_REFL, 70, 230, 155);
+        draw_ui_button(fb, W, H, L.btn_save_png, flash_save ? "SAVED!" : "SAVE PNG",
+                       flash_save, hov == UiControlId::BTN_SAVE_PNG, 120, 235, 175);
+
+        // Far-Right Live Dual-Trace CPU% Sparkline (0..100% scale with 80% reference line)
+        const UiRect& sp = L.sparkline;
+        fill_rect_alpha(fb, W, H, sp.x, sp.y, sp.w, sp.h, 16, 22, 34, 235);
+        draw_rect_border(fb, W, H, sp.x, sp.y, sp.w, sp.h, 70, 90, 120, 210);
+        draw_text(fb, W, H, sp.x + 5, sp.y + 4, 1, "CPU% L/R", 170, 188, 212);
+        // 80% target horizontal reference line
+        const int y80 = sp.y + sp.h - 4 - static_cast<int>(0.80 * (sp.h - 18));
+        for (int gx = sp.x + 3; gx < sp.x + sp.w - 3; gx += 4) {
+            blend_pixel(fb, W, H, gx, y80, 250, 200, 70, 140);
+            blend_pixel(fb, W, H, gx + 1, y80, 250, 200, 70, 140);
+        }
+        const std::size_t n = std::min(left_hist.size(), right_hist.size());
+        if (n >= 2) {
+            for (std::size_t i = 1; i < n; ++i) {
+                const int x0 = sp.x + 3 + static_cast<int>((i - 1) * (sp.w - 6) / 140);
+                const int x1 = sp.x + 3 + static_cast<int>(i * (sp.w - 6) / 140);
+                const double lv0 = std::max(0.0, std::min(100.0, left_hist[i - 1])) / 100.0;
+                const double lv1 = std::max(0.0, std::min(100.0, left_hist[i])) / 100.0;
+                const double rv0 = std::max(0.0, std::min(100.0, right_hist[i - 1])) / 100.0;
+                const double rv1 = std::max(0.0, std::min(100.0, right_hist[i])) / 100.0;
+                const int ly0 = sp.y + sp.h - 4 - static_cast<int>(lv0 * (sp.h - 18));
+                const int ly1 = sp.y + sp.h - 4 - static_cast<int>(lv1 * (sp.h - 18));
+                const int ry0 = sp.y + sp.h - 4 - static_cast<int>(rv0 * (sp.h - 18));
+                const int ry1 = sp.y + sp.h - 4 - static_cast<int>(rv1 * (sp.h - 18));
+                draw_line(fb, W, H, x0, ly0, x1, ly1, 250, 95, 85);
+                draw_line(fb, W, H, x0, ry0, x1, ry1, 70, 245, 165);
+            }
+        }
+    } else {
+        fill_rect_alpha(fb, W, H, 0, H - 42, W, 42, 10, 14, 22, 224);
+        std::string mode_tag = cfg.diff_microscope
+                                   ? "[DIFF MICROSCOPE: RED=HOLE MAGENTA=GHOST YELLOW=ERR]"
+                                   : (cfg.stage_heatmap
+                                          ? "[STAGE HEATMAP: BLUE=STAGE1-MISS CYAN=HIT GOLD=MULTI]"
+                                          : "[1-5] PRESETS  [L/R] SOLVERS  [M] DIFF MICROSCOPE  [H] HEATMAP  [TAB] FULL  [DRAG] WIPE  [S] PNG");
+        draw_text(fb, W, H, 12, H - 28, 1, mode_tag, 200, 216, 236);
     }
 }
 

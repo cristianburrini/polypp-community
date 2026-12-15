@@ -145,7 +145,8 @@ public:
     void composite_frame(
         std::vector<std::uint32_t>& out_fb,
         SolverFrameMetrics& out_left,
-        SolverFrameMetrics& out_right) {
+        SolverFrameMetrics& out_right,
+        const UiInteractionState* ui_state = nullptr) {
         const ShowcaseConfig cfg = snapshot_config();
         const int W = cfg.width;
         const int H = cfg.height;
@@ -188,9 +189,10 @@ public:
             }
         }
 
-        // Crisp split divider line
+        // Crisp split divider line (stops cleanly at the top edge of the bottom Settings Panel!)
+        const int div_h = (W >= 1040) ? (H - kSettingsPanelHeight) : H;
         if (cfg.split_mode && split_x > 1 && split_x < W - 2) {
-            for (int y = 0; y < H; ++y) {
+            for (int y = 0; y < div_h; ++y) {
                 blend_pixel(out_fb.data(), W, H, split_x - 1, y, 0, 0, 0, 185);
                 blend_pixel(out_fb.data(), W, H, split_x, y, 255, 255, 255, 255);
                 blend_pixel(out_fb.data(), W, H, split_x + 1, y, 0, 0, 0, 185);
@@ -207,7 +209,7 @@ public:
             if (right_hist_.size() > 140) right_hist_.pop_front();
         }
 
-        draw_showcase_hud(cfg, out_left, out_right, true, left_hist_, right_hist_, out_fb.data(), W, H);
+        draw_showcase_hud(cfg, out_left, out_right, true, left_hist_, right_hist_, out_fb.data(), W, H, ui_state);
     }
 
     bool both_sides_ready() const {
@@ -456,6 +458,9 @@ int run_headless(ShowcaseConfig cfg, const std::string& out_dir, bool verify) {
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }
         engine.stop();
+        if (!out_dir.empty() && comp_fb.size() == static_cast<std::size_t>(cfg.width) * static_cast<std::size_t>(cfg.height)) {
+            write_png_rgb(out_dir + "/00_interactive_panel_preview.png", cfg.width, cfg.height, comp_fb.data());
+        }
         std::printf("\nPinned-Core Async Check (Cores L=#%d R=#%d | Auto-80%% Target=%.1f FPS):\n"
                     "  Left  (Core #%d): %5.1f FPS | Solve %5.2fms | PrimBld %4.1fms | SecBld %4.1fms | Shade %4.1fms | Frame %5.2fms | OS CPU %5.1f%%\n"
                     "  Right (Core #%d): %5.1f FPS | Solve %5.2fms | PrimBld %4.1fms | SecBld %4.1fms | Shade %4.1fms | Frame %5.2fms | OS CPU %5.1f%%\n",
@@ -473,6 +478,125 @@ int run_headless(ShowcaseConfig cfg, const std::string& out_dir, bool verify) {
     return 0;
 }
 
+// Shared interactive Settings Panel click & slider-drag handlers
+void apply_ui_slider(
+    DualPinnedShowcaseEngine& engine,
+    const UiPanelLayout& L,
+    UiControlId drag_id,
+    int mx,
+    bool& reset_auto_ema) {
+    if (drag_id == UiControlId::SLIDER_FPS) {
+        const double f = slider_frac_from_x(L.slider_fps_track, mx);
+        const double fps = std::round(5.0 + f * 55.0);
+        engine.mutate_config([fps](ShowcaseConfig& c) {
+            c.pace_mode = PaceMode::FIXED_FPS;
+            c.manual_target_fps = fps;
+            c.target_fps = fps;
+        });
+    } else if (drag_id == UiControlId::SLIDER_LOAD) {
+        const double f = slider_frac_from_x(L.slider_load_track, mx);
+        const int mult = std::max(1, std::min(6, 1 + static_cast<int>(std::round(f * 5.0))));
+        engine.mutate_config([mult](ShowcaseConfig& c) { c.workload_mult = mult; });
+        reset_auto_ema = true;
+    }
+}
+
+// Returns true if (mx, my) landed inside the bottom Settings Panel (consuming the click).
+bool handle_ui_panel_mousedown(
+    DualPinnedShowcaseEngine& engine,
+    UiInteractionState& ui,
+    int W, int H, int mx, int my,
+    bool& save_png_req,
+    bool& reset_auto_ema) {
+    if (W < 1040) return false;
+    const UiPanelLayout L = UiPanelLayout::compute(W, H);
+    if (!L.panel.contains(mx, my)) return false;
+
+    const UiControlId hit = L.hit_test(mx, my);
+    ui.hover = hit;
+    switch (hit) {
+        case UiControlId::PRESET_1:
+            engine.mutate_config([](ShowcaseConfig& c) { c.preset = ScenePreset::SPEED_GALLERY; c.diff_microscope = false; c.cam_yaw = c.cam_pitch = 0.0; });
+            reset_auto_ema = true;
+            break;
+        case UiControlId::PRESET_2:
+            engine.mutate_config([](ShowcaseConfig& c) { c.preset = ScenePreset::GRAZING_RIM; c.diff_microscope = true; c.cam_yaw = c.cam_pitch = 0.0; });
+            reset_auto_ema = true;
+            break;
+        case UiControlId::PRESET_3:
+            engine.mutate_config([](ShowcaseConfig& c) { c.preset = ScenePreset::DEEP_SPACE_CAD; c.diff_microscope = true; c.cam_yaw = c.cam_pitch = 0.0; });
+            reset_auto_ema = true;
+            break;
+        case UiControlId::PRESET_4:
+            engine.mutate_config([](ShowcaseConfig& c) { c.preset = ScenePreset::SEXTIC_STAR; c.diff_microscope = false; c.cam_yaw = c.cam_pitch = 0.0; });
+            reset_auto_ema = true;
+            break;
+        case UiControlId::PRESET_5:
+            engine.mutate_config([](ShowcaseConfig& c) { c.preset = ScenePreset::SEXTIC_HEART; c.diff_microscope = false; c.cam_yaw = c.cam_pitch = 0.0; });
+            reset_auto_ema = true;
+            break;
+        case UiControlId::LEFT_SOLVER:
+            engine.mutate_config([](ShowcaseConfig& c) { c.left_solver = next_available_solver(c.left_solver); });
+            reset_auto_ema = true;
+            break;
+        case UiControlId::RIGHT_SOLVER:
+            engine.mutate_config([](ShowcaseConfig& c) { c.right_solver = next_available_solver(c.right_solver); });
+            reset_auto_ema = true;
+            break;
+        case UiControlId::TOGGLE_DIFF:
+            engine.mutate_config([](ShowcaseConfig& c) { c.diff_microscope = !c.diff_microscope; });
+            reset_auto_ema = true;
+            break;
+        case UiControlId::TOGGLE_HEAT:
+            engine.mutate_config([](ShowcaseConfig& c) { c.stage_heatmap = !c.stage_heatmap; });
+            break;
+        case UiControlId::CYCLE_VIEW:
+            engine.mutate_config([](ShowcaseConfig& c) {
+                if (c.split_mode) { c.split_mode = false; c.fullscreen_right = true; }
+                else if (c.fullscreen_right) { c.fullscreen_right = false; }
+                else { c.split_mode = true; }
+            });
+            break;
+        case UiControlId::TOGGLE_PAUSE:
+            engine.mutate_config([](ShowcaseConfig& c) { c.paused = !c.paused; });
+            break;
+        case UiControlId::PACE_AUTO:
+            engine.mutate_config([](ShowcaseConfig& c) { c.pace_mode = PaceMode::AUTO_80_PCT; });
+            reset_auto_ema = true;
+            break;
+        case UiControlId::PACE_FIXED:
+            engine.mutate_config([](ShowcaseConfig& c) {
+                c.pace_mode = PaceMode::FIXED_FPS;
+                c.manual_target_fps = std::max(5.0, std::min(60.0, std::round(c.target_fps)));
+                c.target_fps = c.manual_target_fps;
+            });
+            break;
+        case UiControlId::PACE_UNCAPPED:
+            engine.mutate_config([](ShowcaseConfig& c) { c.pace_mode = PaceMode::UNCAPPED; });
+            break;
+        case UiControlId::SLIDER_FPS:
+        case UiControlId::SLIDER_LOAD:
+            ui.active_drag = hit;
+            apply_ui_slider(engine, L, hit, mx, reset_auto_ema);
+            break;
+        case UiControlId::TOGGLE_GLASS:
+            engine.mutate_config([](ShowcaseConfig& c) { c.enable_glass = !c.enable_glass; });
+            reset_auto_ema = true;
+            break;
+        case UiControlId::TOGGLE_REFL:
+            engine.mutate_config([](ShowcaseConfig& c) { c.enable_reflections = !c.enable_reflections; });
+            reset_auto_ema = true;
+            break;
+        case UiControlId::BTN_SAVE_PNG:
+            save_png_req = true;
+            ui.save_flash_frames = 24;
+            break;
+        default:
+            break;
+    }
+    return true;
+}
+
 #if defined(SHOWCASE_GUI_WIN32)
 
 struct Win32AppState {
@@ -485,7 +609,19 @@ struct Win32AppState {
     int last_mx = 0, last_my = 0;
     bool save_png_req = false;
     bool reset_auto_ema = false;
+    UiInteractionState ui{};
 };
+
+inline void win32_map_mouse_to_fb(HWND hwnd, int fb_w, int fb_h, LPARAM lParam, int& out_x, int& out_y) {
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    const int cw = std::max(1, static_cast<int>(rc.right - rc.left));
+    const int ch = std::max(1, static_cast<int>(rc.bottom - rc.top));
+    const int raw_x = static_cast<int>(static_cast<short>(LOWORD(lParam)));
+    const int raw_y = static_cast<int>(static_cast<short>(HIWORD(lParam)));
+    out_x = raw_x * fb_w / cw;
+    out_y = raw_y * fb_h / ch;
+}
 
 LRESULT CALLBACK showcase_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     auto* st = reinterpret_cast<Win32AppState*>(GetWindowLongPtrA(hwnd, GWLP_USERDATA));
@@ -498,7 +634,14 @@ LRESULT CALLBACK showcase_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
             PostQuitMessage(0);
             return 0;
         case WM_LBUTTONDOWN: {
-            const int mx = static_cast<int>(static_cast<short>(LOWORD(lParam)));
+            int mx = 0, my = 0;
+            win32_map_mouse_to_fb(hwnd, st->width, st->height, lParam, mx, my);
+            if (handle_ui_panel_mousedown(
+                    *st->engine, st->ui, st->width, st->height, mx, my,
+                    st->save_png_req, st->reset_auto_ema)) {
+                if (st->ui.active_drag != UiControlId::NONE) SetCapture(hwnd);
+                return 0;
+            }
             st->dragging_split = true;
             st->engine->mutate_config([&](ShowcaseConfig& c) {
                 c.split_mode = true;
@@ -509,22 +652,32 @@ LRESULT CALLBACK showcase_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         }
         case WM_LBUTTONUP:
             st->dragging_split = false;
+            st->ui.active_drag = UiControlId::NONE;
             ReleaseCapture();
             return 0;
-        case WM_RBUTTONDOWN:
+        case WM_RBUTTONDOWN: {
+            int mx = 0, my = 0;
+            win32_map_mouse_to_fb(hwnd, st->width, st->height, lParam, mx, my);
+            if (my >= st->height - kSettingsPanelHeight) return 0;
             st->dragging_orbit = true;
-            st->last_mx = static_cast<int>(static_cast<short>(LOWORD(lParam)));
-            st->last_my = static_cast<int>(static_cast<short>(HIWORD(lParam)));
+            st->last_mx = mx;
+            st->last_my = my;
             SetCapture(hwnd);
             return 0;
+        }
         case WM_RBUTTONUP:
             st->dragging_orbit = false;
             ReleaseCapture();
             return 0;
         case WM_MOUSEMOVE: {
-            const int mx = static_cast<int>(static_cast<short>(LOWORD(lParam)));
-            const int my = static_cast<int>(static_cast<short>(HIWORD(lParam)));
-            if (st->dragging_split) {
+            int mx = 0, my = 0;
+            win32_map_mouse_to_fb(hwnd, st->width, st->height, lParam, mx, my);
+            st->ui.mouse_x = mx;
+            st->ui.mouse_y = my;
+            if (st->ui.active_drag != UiControlId::NONE) {
+                const UiPanelLayout L = UiPanelLayout::compute(st->width, st->height);
+                apply_ui_slider(*st->engine, L, st->ui.active_drag, mx, st->reset_auto_ema);
+            } else if (st->dragging_split) {
                 st->engine->mutate_config([&](ShowcaseConfig& c) {
                     c.split_frac = std::max(0.02, std::min(0.98, static_cast<double>(mx) / st->width));
                 });
@@ -537,6 +690,9 @@ LRESULT CALLBACK showcase_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                     c.cam_yaw += dyaw;
                     c.cam_pitch += dpitch;
                 });
+            } else if (st->width >= 1040) {
+                const UiPanelLayout L = UiPanelLayout::compute(st->width, st->height);
+                st->ui.hover = L.hit_test(mx, my);
             }
             return 0;
         }
@@ -715,8 +871,13 @@ int run_gui_win32(const ShowcaseConfig& init_cfg) {
         engine.tick_ui(st.reset_auto_ema);
         st.reset_auto_ema = false;
 
-        engine.composite_frame(composite_fb, ml, mr);
-        StretchDIBits(hdc, 0, 0, init_cfg.width, init_cfg.height, 0, 0, init_cfg.width, init_cfg.height,
+        if (st.ui.save_flash_frames > 0) --st.ui.save_flash_frames;
+        engine.composite_frame(composite_fb, ml, mr, &st.ui);
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        const int cw = std::max(1, static_cast<int>(rc.right - rc.left));
+        const int ch = std::max(1, static_cast<int>(rc.bottom - rc.top));
+        StretchDIBits(hdc, 0, 0, cw, ch, 0, 0, init_cfg.width, init_cfg.height,
                       composite_fb.data(), &bmi, DIB_RGB_COLORS, SRCCOPY);
 
         if (st.save_png_req) {
