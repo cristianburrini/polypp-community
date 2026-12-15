@@ -244,6 +244,17 @@ private:
     void worker_loop(bool is_left, int core_id) {
         pin_current_thread_to_core(core_id);
 
+        // Pin non-solver ray-building & shading helpers onto FREE cores strictly disjoint from
+        // UI (#0) and Solver Cores (#2 / #4) so Resource Monitor CPU#2 vs CPU#4 measures
+        // 100% PURE polynomial solver utilization with zero Amdahl's-Law dilution!
+        std::vector<int> helper_cores;
+        if (cores_.logical_cores >= 8) {
+            helper_cores = is_left ? std::vector<int>{6, 1} : std::vector<int>{7, 5};
+        } else if (cores_.logical_cores >= 6) {
+            helper_cores = is_left ? std::vector<int>{3} : std::vector<int>{5};
+        }
+        OffloadExecutor offload(helper_cores);
+
         SingleSideRenderer renderer;
         // Strictly single-threaded on the dedicated pinned core -> 1-to-1 Resource Monitor visibility!
         ShowcaseSolverContext ctx(/*single_threaded=*/true);
@@ -261,7 +272,9 @@ private:
             const ShowcaseConfig cfg = snapshot_config();
             const SolverKind solver = is_left ? cfg.left_solver : cfg.right_solver;
 
-            SolverFrameMetrics m = renderer.render_single_side(cfg, solver, ctx, back_fb);
+            SolverFrameMetrics m = renderer.render_single_side(
+                cfg, solver, ctx, back_fb, helper_cores.empty() ? nullptr : &offload);
+            // Pace AUTO-80% against total frame time (keeps both sides smooth & avoids 100% pegging)
             ch.latest_work_ms.store(m.total_frame_ms, std::memory_order_relaxed);
             ++win_frames;
 
@@ -584,7 +597,10 @@ bool handle_ui_panel_mousedown(
             reset_auto_ema = true;
             break;
         case UiControlId::TOGGLE_REFL:
-            engine.mutate_config([](ShowcaseConfig& c) { c.enable_reflections = !c.enable_reflections; });
+            engine.mutate_config([](ShowcaseConfig& c) {
+                c.optics_mode = (c.optics_mode + 1) % 3;
+                c.enable_reflections = (c.optics_mode > 0);
+            });
             reset_auto_ema = true;
             break;
         case UiControlId::BTN_SAVE_PNG:
@@ -772,7 +788,10 @@ LRESULT CALLBACK showcase_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                     st->engine->mutate_config([](ShowcaseConfig& c) { c.stage_heatmap = !c.stage_heatmap; });
                     break;
                 case 'B':
-                    st->engine->mutate_config([](ShowcaseConfig& c) { c.enable_reflections = !c.enable_reflections; });
+                    st->engine->mutate_config([](ShowcaseConfig& c) {
+                        c.optics_mode = (c.optics_mode + 1) % 3;
+                        c.enable_reflections = (c.optics_mode > 0);
+                    });
                     st->reset_auto_ema = true;
                     break;
                 case 'G':

@@ -10,6 +10,7 @@ set(POLYPP_SDK_PREFIX "" CACHE PATH "Path to unpacked polypp C11 Binary SDK pref
 set(POLYPP_CUDA_INCLUDE_DIR "" CACHE PATH "Optional path to public polypp_cuda.h include directory")
 set(POLYPP_CUDA_LIBRARY "" CACHE FILEPATH "Optional path to libpolypp_cuda shared library")
 set(YUKSEL_INCLUDE_DIR "" CACHE PATH "Optional path to Yuksel cyCodeBase directory containing cyPolynomial.h & cyCore.h")
+set(EIGEN3_INCLUDE_DIR "" CACHE PATH "Optional path to header-only Eigen3 directory containing Eigen/Eigenvalues")
 option(SHOWCASE_ENABLE_CUDA "Link optional libpolypp_cuda GPU solver backend" OFF)
 option(SHOWCASE_ENABLE_GUI "Enable native interactive desktop window (Win32 on Windows, X11 on Linux/WSLg)" ON)
 
@@ -55,6 +56,12 @@ if(YUKSEL_INCLUDE_DIR AND EXISTS "${YUKSEL_INCLUDE_DIR}/cyPolynomial.h")
     message(STATUS "Yuksel cyPolynomial.h enabled from: ${YUKSEL_INCLUDE_DIR}")
 else()
     message(STATUS "Yuksel cyPolynomial.h not configured (pass -DYUKSEL_INCLUDE_DIR=<dir> to enable head-to-head vs Yuksel)")
+endif()
+
+if(EIGEN3_INCLUDE_DIR AND EXISTS "${EIGEN3_INCLUDE_DIR}/Eigen/Eigenvalues")
+    target_include_directories(polypp_raytrace_showcase PRIVATE "${EIGEN3_INCLUDE_DIR}")
+    target_compile_definitions(polypp_raytrace_showcase PRIVATE SHOWCASE_HAS_EIGEN=1)
+    message(STATUS "Eigen3 companion-matrix baseline enabled from: ${EIGEN3_INCLUDE_DIR}")
 endif()
 
 if(SHOWCASE_ENABLE_CUDA)

@@ -208,7 +208,7 @@ def test_raytrace_showcase_readme_and_assets() -> None:
     readme = demo_dir / "README.md"
     assert readme.is_file(), f"Missing showcase README: {readme}"
     assert (demo_dir / "CMakeLists.txt").is_file()
-    for src_name in ("main.cpp", "math3d.hpp", "solvers.hpp", "renderer.hpp", "hud_font.hpp", "png_writer.hpp", "sys_affinity.hpp", "ui_panel.hpp"):
+    for src_name in ("main.cpp", "math3d.hpp", "solvers.hpp", "renderer.hpp", "hud_font.hpp", "png_writer.hpp", "sys_affinity.hpp", "ui_panel.hpp", "studio_props.hpp"):
         assert (demo_dir / "src" / src_name).is_file(), f"Missing showcase source: {src_name}"
 
     text = readme.read_text(encoding="utf-8")

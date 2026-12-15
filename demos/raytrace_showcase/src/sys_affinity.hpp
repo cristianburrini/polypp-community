@@ -3,9 +3,14 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <functional>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -126,5 +131,105 @@ inline void precise_sleep_until(std::chrono::steady_clock::time_point deadline) 
         std::this_thread::yield();
     }
 }
+
+// ============================================================================
+// OffloadExecutor — runs non-solver rendering work (ray-batch assembly & shading)
+// on dedicated FREE CPU cores (strictly disjoint from UI #0 and Solver Cores #2/#4!)
+// so the pinned solver threads measure 100% PURE polynomial solver CPU% in
+// Windows Resource Monitor / Task Manager with zero Amdahl's-Law dilution!
+// ============================================================================
+class OffloadExecutor {
+public:
+    explicit OffloadExecutor(std::vector<int> helper_cores) : cores_(std::move(helper_cores)) {
+        if (cores_.empty()) return;
+        running_ = true;
+        workers_.reserve(cores_.size());
+        for (std::size_t i = 0; i < cores_.size(); ++i) {
+            const int cid = cores_[i];
+            workers_.emplace_back([this, i, cid]() {
+                pin_current_thread_to_core(cid);
+                std::size_t local_gen = 0;
+                for (;;) {
+                    std::function<void(std::size_t, std::size_t)> task;
+                    std::size_t n_threads = 1;
+                    {
+                        std::unique_lock<std::mutex> lk(mtx_);
+                        cv_work_.wait(lk, [&]() { return !running_ || gen_ != local_gen; });
+                        if (!running_) return;
+                        local_gen = gen_;
+                        task = cur_task_;
+                        n_threads = active_threads_;
+                    }
+                    if (i < n_threads && task) {
+                        task(i, n_threads);
+                    }
+                    {
+                        std::lock_guard<std::mutex> lk(mtx_);
+                        if (++done_count_ == workers_.size()) {
+                            cv_done_.notify_one();
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    ~OffloadExecutor() {
+        if (!workers_.empty()) {
+            {
+                std::lock_guard<std::mutex> lk(mtx_);
+                running_ = false;
+            }
+            cv_work_.notify_all();
+            for (auto& t : workers_) {
+                if (t.joinable()) t.join();
+            }
+        }
+    }
+
+    OffloadExecutor(const OffloadExecutor&) = delete;
+    OffloadExecutor& operator=(const OffloadExecutor&) = delete;
+
+    // Run a single task completely on helper core 0 while the caller (solver core) sleeps at 0% CPU!
+    void run_single(std::function<void()> fn) {
+        if (workers_.empty()) {
+            fn();
+            return;
+        }
+        run_parallel(1, [&fn](std::size_t, std::size_t) { fn(); });
+    }
+
+    // Run a data-parallel task across all helper cores while the caller (solver core) sleeps at 0% CPU!
+    void run_parallel(std::size_t max_threads, std::function<void(std::size_t, std::size_t)> fn) {
+        if (workers_.empty()) {
+            fn(0, 1);
+            return;
+        }
+        const std::size_t nt = std::max<std::size_t>(1, std::min(max_threads, workers_.size()));
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            cur_task_ = std::move(fn);
+            active_threads_ = nt;
+            done_count_ = 0;
+            ++gen_;
+        }
+        cv_work_.notify_all();
+        std::unique_lock<std::mutex> lk(mtx_);
+        cv_done_.wait(lk, [&]() { return done_count_ == workers_.size(); });
+        cur_task_ = nullptr;
+    }
+
+private:
+    std::vector<int> cores_;
+    std::vector<std::thread> workers_;
+    std::mutex mtx_;
+    std::condition_variable cv_work_;
+    std::condition_variable cv_done_;
+    std::function<void(std::size_t, std::size_t)> cur_task_;
+    std::size_t active_threads_ = 1;
+    std::size_t done_count_ = 0;
+    std::size_t gen_ = 0;
+    bool running_ = false;
+};
 
 } // namespace showcase

@@ -170,6 +170,7 @@ inline const char* solver_button_label(SolverKind k) noexcept {
         case SolverKind::POLYPP_CUDA_FP64: return "POLYPP CUDA F64";
         case SolverKind::YUKSEL_CPU_FP32:  return "YUKSEL CPU F32";
         case SolverKind::YUKSEL_CPU_FP64:  return "YUKSEL CPU F64";
+        case SolverKind::EIGEN_CPU_FP64:   return "EIGEN 3.4 F64";
         case SolverKind::FERRARI_CPU_FP32: return "FERRARI F32";
         default: return "UNKNOWN";
     }

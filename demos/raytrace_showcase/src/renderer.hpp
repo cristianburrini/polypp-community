@@ -5,6 +5,8 @@
 #include "hud_font.hpp"
 #include "math3d.hpp"
 #include "solvers.hpp"
+#include "studio_props.hpp"
+#include "sys_affinity.hpp"
 #include "ui_panel.hpp"
 
 #include <algorithm>
@@ -45,7 +47,7 @@ inline const char* pace_mode_name(PaceMode m) {
 
 inline const char* preset_name(ScenePreset p) {
     switch (p) {
-        case ScenePreset::SPEED_GALLERY:  return "1: CRYSTAL GLASS GYROSCOPE + CHROME STUDIO (D=4)";
+        case ScenePreset::SPEED_GALLERY:  return "1: CRYSTAL GYROSCOPE + MIXED GEOMETRY STUDIO (D=4)";
         case ScenePreset::GRAZING_RIM:    return "2: PRECISION - GRAZING RIM SILHOUETTE (D=4)";
         case ScenePreset::DEEP_SPACE_CAD: return "3: PRECISION - LARGE-WORLD CAD ZOOM D=22 (D=4)";
         case ScenePreset::SEXTIC_STAR:    return "4: HIGH-DEGREE - SEXTIC STAR SCULPTURE (D=6)";
@@ -142,6 +144,7 @@ struct ShowcaseConfig {
     bool stage_heatmap = false;     // [H] visualize candidate ray density / hit complexity
     bool paused = false;
     bool enable_reflections = true;
+    int optics_mode = 1;            // 0=OFF, 1=FAST (fluid 1280x720 glass+props+shadows), 2=FULL (+torus-on-torus)
     bool enable_glass = true;       // [G] toggle true Snell's-Law crystal glass refraction
     int workload_mult = 1;          // [+/-] multiply reflection/polynomial workload (1..4)
     PaceMode pace_mode = PaceMode::AUTO_80_PCT;
@@ -238,33 +241,24 @@ inline void build_scene_objects(const ShowcaseConfig& cfg, std::vector<SceneObje
             objs.push_back(o);
         }
 
-        // 2) 4 large symmetric flanking studio tori (zero overlap! 2 crystal front wings + 2 chrome back wings)
-        struct WingSpec { double x, y, z, R, r; Vec3 col; bool glass; };
-        const WingSpec wings[4] = {
-            {-2.75, 0.22,  1.25, 0.88, 0.25, {0.86, 0.90, 0.98}, true},  // front-left crystal diamond
-            { 2.75, 0.22,  1.25, 0.88, 0.25, {0.86, 0.90, 0.98}, true},  // front-right crystal diamond
-            {-2.45, 0.52, -1.75, 0.95, 0.27, {0.92, 0.32, 0.44}, false}, // rear-left anodized ruby chrome
-            { 2.45, 0.52, -1.75, 0.95, 0.27, {0.24, 0.78, 0.96}, false}, // rear-right cyan chrome
-        };
-        for (int i = 0; i < 4; ++i) {
-            const auto& w = wings[i];
-            const double side = (w.x < 0.0) ? 1.0 : -1.0;
-            const int pair = i / 2;
+        // 2) 2 large symmetric flanking crystal glass tori (5 hero D=4 polynomial tori + 8 mixed studio props!)
+        for (int i = 0; i < 2; ++i) {
+            const double side = (i == 0) ? -1.0 : 1.0;
             SceneObject o;
             o.degree = 4;
             o.shape = SurfaceShape::TORUS;
-            o.center = {w.x, w.y + 0.26 * std::sin(t * 1.1 + pair * 1.4), w.z};
+            o.center = {side * 2.85, 0.28 + 0.24 * std::sin(t * 1.1), 1.15};
             o.rot = Mat3::from_euler_xyz(
-                0.72 + 0.40 * std::sin(t * 0.75 + pair * 1.3),
-                side * (t * 0.65 + pair * 0.8),
-                side * 0.35 * std::cos(t * 0.85 + pair));
-            o.R = w.R;
-            o.r = w.r;
+                0.72 + 0.40 * std::sin(t * 0.75),
+                side * (t * 0.65),
+                side * 0.35 * std::cos(t * 0.85));
+            o.R = 0.86;
+            o.r = 0.24;
             o.bound_radius = o.R + o.r + 1e-4;
-            o.albedo = w.col;
-            o.reflectivity = 0.72;
+            o.albedo = {0.84, 0.92, 1.00};
+            o.reflectivity = 0.78;
             o.shift_origin = true;
-            o.is_glass = cfg.enable_glass && w.glass;
+            o.is_glass = cfg.enable_glass;
             o.ior = 1.50;
             objs.push_back(o);
         }
@@ -519,10 +513,104 @@ inline void project_sphere_screen_box(
     y1 = std::min(H - 1, static_cast<int>(std::ceil((0.5 - v0 * 0.5) * H)) + 2);
 }
 
+inline void build_scene_props(const ShowcaseConfig& cfg, std::vector<StudioProp>& props) {
+    props.clear();
+    const double t = cfg.anim_time;
+    if (cfg.preset == ScenePreset::SPEED_GALLERY) {
+        // 8 architectural & sculptural mixed-geometry studio props framing the Crystal Glass Gyroscope:
+        //   - 2 Gleaming Brushed-Gold Pyramids on the studio floor (refract & bend through glass!)
+        //   - 2 Mirror-Chrome Spheres (ruby & cyan)
+        //   - 2 Brushed-Silver Architectural Cylinders / Pillars
+        //   - 2 Floating Slowly-Rotating Faceted Cubes (anodized copper & cobalt)
+        for (int s = 0; s < 2; ++s) {
+            const double side = (s == 0) ? -1.0 : 1.0;
+
+            // Brushed-gold 4-sided pyramid resting on floor y = -1.35 (tight bounding sphere at centroid!)
+            StudioProp pyr;
+            pyr.kind = PropKind::PYRAMID;
+            pyr.center = {side * 1.90, -1.35, -1.85};
+            pyr.rot = Mat3::from_euler_xyz(0.0, side * (0.35 + t * 0.25), 0.0);
+            pyr.radius = 0.78;
+            pyr.height = 1.95;
+            pyr.bound_radius = 1.98;
+            pyr.albedo = {0.96, 0.74, 0.22};
+            pyr.reflectivity = 0.74;
+            props.push_back(pyr);
+
+            // Mirror-chrome sphere resting on floor y = -1.35
+            StudioProp sph;
+            sph.kind = PropKind::SPHERE;
+            sph.radius = 0.78;
+            sph.center = {side * 3.45, -1.35 + sph.radius, -1.25};
+            sph.rot = Mat3{};
+            sph.bound_radius = sph.radius + 1e-4;
+            sph.albedo = (s == 0) ? Vec3{0.92, 0.24, 0.38} : Vec3{0.18, 0.78, 0.98};
+            sph.reflectivity = 0.84;
+            props.push_back(sph);
+
+            // Tall brushed-silver architectural cylinder/pillar
+            StudioProp cyl;
+            cyl.kind = PropKind::CYLINDER;
+            cyl.radius = 0.42;
+            cyl.height = 1.85;
+            cyl.center = {side * 4.75, -1.35 + cyl.height, -2.55};
+            cyl.rot = Mat3{};
+            cyl.bound_radius = std::sqrt(cyl.radius * cyl.radius + cyl.height * cyl.height) + 1e-4;
+            cyl.albedo = {0.82, 0.86, 0.92};
+            cyl.reflectivity = 0.76;
+            props.push_back(cyl);
+
+            // Floating rotating beveled/faceted metallic cube
+            StudioProp cub;
+            cub.kind = PropKind::CUBE;
+            cub.radius = 0.44;
+            cub.center = {side * 1.65, 1.72 + 0.18 * std::sin(t * 1.2 + s * 1.5), -0.55};
+            cub.rot = Mat3::from_euler_xyz(t * 0.65 + s * 0.8, side * t * 0.85, 0.4);
+            cub.bound_radius = cub.radius * 1.75;
+            cub.albedo = (s == 0) ? Vec3{0.94, 0.48, 0.22} : Vec3{0.28, 0.56, 0.98};
+            cub.reflectivity = 0.72;
+            props.push_back(cub);
+        }
+    } else if (cfg.preset == ScenePreset::SEXTIC_STAR || cfg.preset == ScenePreset::SEXTIC_HEART) {
+        // Subtle architectural pedestals/pillars framing the D=6 sextic sculptures
+        for (int s = 0; s < 2; ++s) {
+            const double side = (s == 0) ? -1.0 : 1.0;
+            StudioProp cyl;
+            cyl.kind = PropKind::CYLINDER;
+            cyl.radius = 0.36;
+            cyl.height = 1.75;
+            cyl.center = {side * 3.85, -1.35 + cyl.height, -2.4};
+            cyl.rot = Mat3{};
+            cyl.bound_radius = std::sqrt(cyl.radius * cyl.radius + cyl.height * cyl.height) + 1e-4;
+            cyl.albedo = {0.78, 0.82, 0.90};
+            cyl.reflectivity = 0.72;
+            props.push_back(cyl);
+        }
+    }
+}
+
+inline Vec3 shade_prop_surface(
+    const StudioProp& p, const Vec3& hit_pos, const Vec3& n_in, const Vec3& view_rd,
+    bool in_shadow, const Vec3& light_dir) noexcept {
+    Vec3 n = (dot(n_in, view_rd) > 0.0) ? -n_in : n_in;
+    const Vec3 v = -view_rd;
+    const double ndl = std::max(0.0, dot(n, light_dir));
+    const Vec3 h = normalize(light_dir + v);
+    const double spec = fast_pow64(std::max(0.0, dot(n, h)));
+    const double fresnel = 0.10 + 0.90 * fast_pow4(1.0 - std::max(0.0, dot(n, v)));
+    const double fill = std::max(0.0, n.x * (-0.7378) + n.y * 0.4216 + n.z * (-0.5270)) * 0.28;
+    const double sh = in_shadow ? 0.22 : 1.0;
+    const Vec3 env = studio_sky_color(reflect(view_rd, n));
+    return p.albedo * (0.14 + 0.84 * ndl * sh + fill) +
+           Vec3{1.0, 0.97, 0.92} * (0.95 * spec * sh) +
+           env * (p.reflectivity * fresnel);
+}
+
 // ============================================================================
 // SingleSideRenderer — self-contained, thread-local full-frame (1280x720) renderer.
-// Each pinned-core worker owns its own SingleSideRenderer + ShowcaseSolverContext
-// with ZERO shared mutable state and ZERO redundant buffer layouts.
+// When an OffloadExecutor is provided, ALL non-solver ray-building & shading runs
+// on free helper cores while ONLY ctx.solve_first_root_01(...) executes on the
+// pinned solver core — making Resource Monitor CPU#2 vs CPU#4 a 100% PURE solver meter!
 // ============================================================================
 class SingleSideRenderer {
 public:
@@ -530,37 +618,89 @@ public:
         const ShowcaseConfig& cfg,
         SolverKind kind,
         ShowcaseSolverContext& ctx,
-        std::vector<std::uint32_t>& out_fb) {
+        std::vector<std::uint32_t>& out_fb,
+        OffloadExecutor* offload = nullptr) {
         const auto frame_t0 = std::chrono::steady_clock::now();
         const int W = cfg.width;
         const int H = cfg.height;
         const std::size_t n_pix = static_cast<std::size_t>(W) * static_cast<std::size_t>(H);
         out_fb.resize(n_pix);
 
+        auto run_non_solver = [&](auto&& fn) {
+            if (offload) offload->run_single(std::forward<decltype(fn)>(fn));
+            else fn();
+        };
+
         int D = 4;
         Camera cam;
-        build_scene_objects(cfg, objs_, cam, D);
-
-        // Cache primary rays & static studio sky/floor background (recomputed ONLY on camera/preset change!)
-        ensure_camera_cache(W, H, cfg.preset, cam);
-
         const bool want_soa = solver_uses_soa(kind);
         const bool want_f64 = solver_uses_f64(kind);
         const bool need_f64_oracle = cfg.diff_microscope;
+        const int optics = cfg.enable_reflections ? cfg.optics_mode : 0;
 
-        // 1) Primary ray batch via 2D screen-space projection + SoA float AVX2 culling!
+        // 1) Primary ray batch + mixed analytical studio props (offloaded off solver core in parallel!)
         const auto pb_t0 = std::chrono::steady_clock::now();
-        build_primary_batch_projected(
-            W, H, D, objs_, cam,
-            want_soa, want_f64, need_f64_oracle, primary_batch_);
+        run_non_solver([&]() {
+            build_scene_objects(cfg, objs_, cam, D);
+            build_scene_props(cfg, props_);
+            ensure_camera_cache(W, H, cfg.preset, cam);
+            primary_t_.assign(n_pix, 1e30f);
+            primary_obj_.assign(n_pix, -1);
+            prop_hit_idx_.assign(n_pix, -1);
+            prop_hit_t_.assign(n_pix, 1e30f);
+            prop_hit_n_.resize(n_pix);
+            if (cfg.stage_heatmap) primary_cands_.assign(n_pix, 0);
+        });
+        auto run_primary_props = [&]() {
+            for (std::size_t pri = 0; pri < props_.size(); ++pri) {
+                const auto& pr = props_[pri];
+                const Vec3 bc = (pr.kind == PropKind::PYRAMID)
+                                    ? Vec3{pr.center.x, pr.center.y + 0.5 * pr.height, pr.center.z}
+                                    : pr.center;
+                const double br = (pr.kind == PropKind::PYRAMID)
+                                      ? (std::sqrt(2.0 * pr.radius * pr.radius + 0.25 * pr.height * pr.height) + 0.05)
+                                      : pr.bound_radius;
+                int x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;
+                project_sphere_screen_box(
+                    bc, br, cam.pos, cam_fwd_, cam_right_, cam_up_,
+                    half_w_, half_h_, W, H, x0, y0, x1, y1);
+                for (int y = y0; y <= y1; ++y) {
+                    const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
+                    for (int x = x0; x <= x1; ++x) {
+                        const std::size_t pi = row + static_cast<std::size_t>(x);
+                        double tp = 0.0;
+                        Vec3 np{};
+                        if (intersect_prop_world(pr, cam.pos, primary_rd_[pi], 1e-4, static_cast<double>(prop_hit_t_[pi]), tp, np)) {
+                            prop_hit_t_[pi] = static_cast<float>(tp);
+                            prop_hit_idx_[pi] = static_cast<int>(pri);
+                            prop_hit_n_[pi] = np;
+                        }
+                    }
+                }
+            }
+        };
+        if (offload) {
+            // Overlap polynomial primary batch build (helper 0) & studio prop tracing (helper 1) simultaneously!
+            offload->run_parallel(2, [&](std::size_t tid, std::size_t nt) {
+                if (nt == 1) {
+                    build_primary_batch_projected(W, H, D, objs_, cam, want_soa, want_f64, need_f64_oracle, primary_batch_);
+                    run_primary_props();
+                } else if (tid == 0) {
+                    build_primary_batch_projected(W, H, D, objs_, cam, want_soa, want_f64, need_f64_oracle, primary_batch_);
+                } else {
+                    run_primary_props();
+                }
+            });
+        } else {
+            build_primary_batch_projected(W, H, D, objs_, cam, want_soa, want_f64, need_f64_oracle, primary_batch_);
+            run_primary_props();
+        }
         const auto pb_t1 = std::chrono::steady_clock::now();
 
         SolverFrameMetrics m{};
         m.prim_build_ms = std::chrono::duration<double, std::milli>(pb_t1 - pb_t0).count();
-        primary_t_.assign(n_pix, 1e30f);
-        primary_obj_.assign(n_pix, -1);
-        if (cfg.stage_heatmap) primary_cands_.assign(n_pix, 0);
 
+        // === PURE PINNED SOLVER EXECUTION (Primary Polynomials) ===
         const int reps = std::max(1, cfg.workload_mult);
         for (int rep = 0; rep < reps; ++rep) {
             auto pt = ctx.solve_first_root_01(
@@ -573,84 +713,141 @@ public:
             m.solver_kernel_ms += pt.kernel_ms;
         }
 
-        const bool track_cands = cfg.stage_heatmap;
-        for (std::size_t i = 0; i < primary_batch_.n; ++i) {
-            const std::size_t pi = primary_batch_.pix_idx[i];
-            if (track_cands) ++primary_cands_[pi];
-            if (hit_out_[i]) {
-                const float t_world = primary_batch_.shift_origin[i]
-                                          ? (primary_batch_.t_lo[i] + static_cast<float>(u_out_[i]) * (primary_batch_.t_hi[i] - primary_batch_.t_lo[i]))
-                                          : (static_cast<float>(u_out_[i]) * primary_batch_.t_hi[i]);
-                if (t_world > 1e-4f && t_world < primary_t_[pi]) {
-                    primary_t_[pi] = t_world;
-                    primary_obj_[pi] = primary_batch_.obj_idx[i];
+        const Vec3 light_dir = normalize({0.55, 0.85, 0.45});
+        const auto sb_t0 = std::chrono::steady_clock::now();
+        double sec_solve_ms = 0.0;
+        std::size_t n_hits = 0;
+        std::size_t n_glass = 0;
+
+        // Resolve primary hits + build normals/reflections/shadows (offloaded off solver core!)
+        run_non_solver([&]() {
+            const bool track_cands = cfg.stage_heatmap;
+            for (std::size_t i = 0; i < primary_batch_.n; ++i) {
+                const std::size_t pi = primary_batch_.pix_idx[i];
+                if (track_cands) ++primary_cands_[pi];
+                if (hit_out_[i]) {
+                    const float t_world = primary_batch_.shift_origin[i]
+                                              ? (primary_batch_.t_lo[i] + static_cast<float>(u_out_[i]) * (primary_batch_.t_hi[i] - primary_batch_.t_lo[i]))
+                                              : (static_cast<float>(u_out_[i]) * primary_batch_.t_hi[i]);
+                    if (t_world > 1e-4f && t_world < primary_t_[pi]) {
+                        primary_t_[pi] = t_world;
+                        primary_obj_[pi] = primary_batch_.obj_idx[i];
+                    }
                 }
             }
-        }
 
-        // 2) Secondary analytical shadow + chrome reflection rays (SoA float culling + cached normals!)
-        in_shadow_.assign(n_pix, 0u);
-        refl_t_.assign(n_pix, 1e30f);
-        refl_obj_.assign(n_pix, -1);
-        shadow_floor_hits_.clear();
-        const Vec3 light_dir = normalize({0.55, 0.85, 0.45});
+            in_shadow_.assign(n_pix, 0u);
+            refl_t_.assign(n_pix, 1e30f);
+            refl_obj_.assign(n_pix, -1);
+            shadow_floor_hits_.clear();
+            hit_pixels_.clear();
+            prop_pixels_.clear();
+            for (std::size_t pi = 0; pi < n_pix; ++pi) {
+                const bool poly_hit = (primary_obj_[pi] >= 0);
+                const bool prop_hit = (prop_hit_idx_[pi] >= 0);
+                if (poly_hit && (!prop_hit || primary_t_[pi] <= prop_hit_t_[pi])) {
+                    hit_pixels_.push_back(pi);
+                    prop_hit_idx_[pi] = -1; // polynomial is closer than prop
+                } else if (prop_hit) {
+                    primary_obj_[pi] = -1; // prop is closer than polynomial
+                    prop_pixels_.push_back(pi);
+                }
+            }
+            n_hits = hit_pixels_.size();
 
-        hit_pixels_.clear();
-        for (std::size_t pi = 0; pi < n_pix; ++pi) {
-            if (primary_obj_[pi] >= 0) hit_pixels_.push_back(pi);
-        }
-        const std::size_t n_hits = hit_pixels_.size();
-        m.hits = n_hits;
+            hit_p_.resize(n_hits);
+            hit_n_.resize(n_hits);
+            hit_ro_x_.resize(n_hits);
+            hit_ro_y_.resize(n_hits);
+            hit_ro_z_.resize(n_hits);
+            refl_rd_x_.resize(n_hits);
+            refl_rd_y_.resize(n_hits);
+            refl_rd_z_.resize(n_hits);
 
-        const auto sb_t0 = std::chrono::steady_clock::now();
-        hit_p_.resize(n_hits);
-        hit_n_.resize(n_hits);
-        hit_ro_x_.resize(n_hits);
-        hit_ro_y_.resize(n_hits);
-        hit_ro_z_.resize(n_hits);
-        refl_rd_x_.resize(n_hits);
-        refl_rd_y_.resize(n_hits);
-        refl_rd_z_.resize(n_hits);
+            const float cpx = static_cast<float>(cam_pos_.x);
+            const float cpy = static_cast<float>(cam_pos_.y);
+            const float cpz = static_cast<float>(cam_pos_.z);
 
-        const float cpx = static_cast<float>(cam_pos_.x);
-        const float cpy = static_cast<float>(cam_pos_.y);
-        const float cpz = static_cast<float>(cam_pos_.z);
+            for (std::size_t k = 0; k < n_hits; ++k) {
+                const std::size_t pi = hit_pixels_[k];
+                const int oi = primary_obj_[pi];
+                const auto& o = objs_[static_cast<std::size_t>(oi)];
+                const float tw = primary_t_[pi];
+                const float rdx = primary_rd_x_[pi];
+                const float rdy = primary_rd_y_[pi];
+                const float rdz = primary_rd_z_[pi];
+                const Vec3 p{cpx + rdx * tw, cpy + rdy * tw, cpz + rdz * tw};
+                const Vec3 n = compute_world_normal(o, p);
+                hit_p_[k] = p;
+                hit_n_[k] = n;
+                const float nx = static_cast<float>(n.x);
+                const float ny = static_cast<float>(n.y);
+                const float nz = static_cast<float>(n.z);
+                hit_ro_x_[k] = static_cast<float>(p.x) + nx * 2e-3f;
+                hit_ro_y_[k] = static_cast<float>(p.y) + ny * 2e-3f;
+                hit_ro_z_[k] = static_cast<float>(p.z) + nz * 2e-3f;
+                const float dn2 = 2.0f * (rdx * nx + rdy * ny + rdz * nz);
+                const float rx = rdx - dn2 * nx;
+                const float ry = rdy - dn2 * ny;
+                const float rz = rdz - dn2 * nz;
+                const float inv_l = 1.0f / std::max(1e-20f, std::sqrt(rx * rx + ry * ry + rz * rz));
+                refl_rd_x_[k] = rx * inv_l;
+                refl_rd_y_[k] = ry * inv_l;
+                refl_rd_z_[k] = rz * inv_l;
+            }
 
-        for (std::size_t k = 0; k < n_hits; ++k) {
-            const std::size_t pi = hit_pixels_[k];
-            const int oi = primary_obj_[pi];
-            const auto& o = objs_[static_cast<std::size_t>(oi)];
-            const float tw = primary_t_[pi];
-            const float rdx = primary_rd_x_[pi];
-            const float rdy = primary_rd_y_[pi];
-            const float rdz = primary_rd_z_[pi];
-            const Vec3 p{cpx + rdx * tw, cpy + rdy * tw, cpz + rdz * tw};
-            const Vec3 n = compute_world_normal(o, p);
-            hit_p_[k] = p;
-            hit_n_[k] = n;
-            const float nx = static_cast<float>(n.x);
-            const float ny = static_cast<float>(n.y);
-            const float nz = static_cast<float>(n.z);
-            hit_ro_x_[k] = static_cast<float>(p.x) + nx * 2e-3f;
-            hit_ro_y_[k] = static_cast<float>(p.y) + ny * 2e-3f;
-            hit_ro_z_[k] = static_cast<float>(p.z) + nz * 2e-3f;
-            const float dn2 = 2.0f * (rdx * nx + rdy * ny + rdz * nz);
-            const float rx = rdx - dn2 * nx;
-            const float ry = rdy - dn2 * ny;
-            const float rz = rdz - dn2 * nz;
-            const float inv_l = 1.0f / std::max(1e-20f, std::sqrt(rx * rx + ry * ry + rz * rz));
-            refl_rd_x_[k] = rx * inv_l;
-            refl_rd_y_[k] = ry * inv_l;
-            refl_rd_z_[k] = rz * inv_l;
-        }
+            // Prepare glass hit index table
+            glass_k_.clear();
+            hit_glass_idx_.assign(n_hits, -1);
+            if (optics >= 1 && cfg.preset != ScenePreset::DEEP_SPACE_CAD) {
+                for (std::size_t k = 0; k < n_hits; ++k) {
+                    if (objs_[static_cast<std::size_t>(primary_obj_[hit_pixels_[k]])].is_glass) {
+                        hit_glass_idx_[k] = static_cast<int>(glass_k_.size());
+                        glass_k_.push_back(k);
+                    }
+                }
+            }
+            n_glass = glass_k_.size();
+        });
+        m.hits = n_hits + prop_pixels_.size();
 
-        double sec_solve_ms = 0.0;
-        if (cfg.enable_reflections && cfg.preset != ScenePreset::DEEP_SPACE_CAD) {
-            // 2a) Fast direct per-object shadow batch (2D projected floor shadows + SoA float surface shadows!)
-            build_shadow_batch_fast(
-                W, H, D, objs_, cam, light_dir,
-                want_soa, want_f64, sec_batch_);
+        if (optics >= 1 && cfg.preset != ScenePreset::DEEP_SPACE_CAD) {
+            // 2a) Floor & surface shadow batch (in FAST mode: crisp floor shadows; in FULL mode: floor + surface!)
+            run_non_solver([&]() {
+                build_shadow_batch_fast(
+                    W, H, D, objs_, cam, light_dir,
+                    want_soa, want_f64, sec_batch_, /*include_surface_shadows=*/(optics >= 2));
+                // Also cast fast analytical shadows from the 8 studio props onto floor pixels!
+                if (!props_.empty()) {
+                    const double floor_y = -1.35;
+                    const double inv_ly = 1.0 / light_dir.y;
+                    for (const auto& pr : props_) {
+                        const double dy = pr.center.y - floor_y;
+                        const double s = std::max(0.0, dy) * inv_ly;
+                        const Vec3 sh_center = {pr.center.x - light_dir.x * s, floor_y, pr.center.z - light_dir.z * s};
+                        const double sh_rad = pr.bound_radius * inv_ly + 0.35;
+                        int x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;
+                        project_sphere_screen_box(
+                            sh_center, sh_rad, cam.pos, cam_fwd_, cam_right_, cam_up_,
+                            half_w_, half_h_, W, H, x0, y0, x1, y1);
+                        for (int y = y0; y <= y1; ++y) {
+                            const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
+                            for (int x = x0; x <= x1; ++x) {
+                                const std::size_t pi = row + static_cast<std::size_t>(x);
+                                if (!has_floor_pix_[pi] || primary_obj_[pi] >= 0 || prop_hit_idx_[pi] >= 0 || in_shadow_[pi]) continue;
+                                const Vec3f pf = floor_pos_full_[pi];
+                                double tp = 0.0; Vec3 np{};
+                                if (intersect_prop_world(pr, {pf.x, pf.y, pf.z}, light_dir, 1e-4, 40.0, tp, np)) {
+                                    in_shadow_[pi] = 1u;
+                                    shadow_floor_hits_.push_back(pi);
+                                }
+                            }
+                        }
+                    }
+                }
+            });
             if (sec_batch_.n > 0) {
+                // === PURE PINNED SOLVER EXECUTION (Shadows) ===
                 const auto ss0 = std::chrono::steady_clock::now();
                 auto st = ctx.solve_first_root_01(
                     kind, D, sec_batch_.n,
@@ -662,26 +859,31 @@ public:
                 m.rays_tested += st.rays;
                 m.solver_wall_ms += st.wall_ms;
                 m.solver_kernel_ms += st.kernel_ms;
-                for (std::size_t i = 0; i < sec_batch_.n; ++i) {
-                    if (hit_out_[i]) {
-                        const std::size_t pi = sec_batch_.pix_idx[i];
-                        if (!in_shadow_[pi]) {
-                            in_shadow_[pi] = 1u;
-                            if (primary_obj_[pi] < 0 && has_floor_pix_[pi]) {
-                                shadow_floor_hits_.push_back(pi);
+                run_non_solver([&]() {
+                    for (std::size_t i = 0; i < sec_batch_.n; ++i) {
+                        if (hit_out_[i]) {
+                            const std::size_t pi = sec_batch_.pix_idx[i];
+                            if (!in_shadow_[pi]) {
+                                in_shadow_[pi] = 1u;
+                                if (primary_obj_[pi] < 0 && prop_hit_idx_[pi] < 0 && has_floor_pix_[pi]) {
+                                    shadow_floor_hits_.push_back(pi);
+                                }
                             }
                         }
                     }
-                }
+                });
             }
 
-            // 2b) Fast analytical chrome reflection batch (2-stage SoA float AVX2 cull + raw-pointer emit!)
-            if (n_hits > 0) {
-                build_ray_batch_fast(
-                    D, objs_, hit_ro_x_, hit_ro_y_, hit_ro_z_,
-                    refl_rd_x_, refl_rd_y_, refl_rd_z_, hit_pixels_, 1e-4f, 40.0f,
-                    want_soa, want_f64, sec_batch_);
+            // 2b) Optional FULL-mode torus-to-torus reflection batch
+            if (optics >= 2 && n_hits > 0) {
+                run_non_solver([&]() {
+                    build_ray_batch_fast(
+                        D, objs_, hit_ro_x_, hit_ro_y_, hit_ro_z_,
+                        refl_rd_x_, refl_rd_y_, refl_rd_z_, hit_pixels_, 1e-4f, 40.0f,
+                        want_soa, want_f64, sec_batch_);
+                });
                 if (sec_batch_.n > 0) {
+                    // === PURE PINNED SOLVER EXECUTION (Torus-on-Torus Reflections) ===
                     const auto rs0 = std::chrono::steady_clock::now();
                     auto rt = ctx.solve_first_root_01(
                         kind, D, sec_batch_.n,
@@ -693,53 +895,36 @@ public:
                     m.rays_tested += rt.rays;
                     m.solver_wall_ms += rt.wall_ms;
                     m.solver_kernel_ms += rt.kernel_ms;
-                    for (std::size_t i = 0; i < sec_batch_.n; ++i) {
-                        if (hit_out_[i]) {
-                            const std::size_t pi = sec_batch_.pix_idx[i];
-                            const float tw = sec_batch_.t_lo[i] + static_cast<float>(u_out_[i]) * (sec_batch_.t_hi[i] - sec_batch_.t_lo[i]);
-                            if (tw > 1e-4f && tw < refl_t_[pi]) {
-                                refl_t_[pi] = tw;
-                                refl_obj_[pi] = sec_batch_.obj_idx[i];
+                    run_non_solver([&]() {
+                        for (std::size_t i = 0; i < sec_batch_.n; ++i) {
+                            if (hit_out_[i]) {
+                                const std::size_t pi = sec_batch_.pix_idx[i];
+                                const float tw = sec_batch_.t_lo[i] + static_cast<float>(u_out_[i]) * (sec_batch_.t_hi[i] - sec_batch_.t_lo[i]);
+                                if (tw > 1e-4f && tw < refl_t_[pi]) {
+                                    refl_t_[pi] = tw;
+                                    refl_obj_[pi] = sec_batch_.obj_idx[i];
+                                }
                             }
                         }
-                    }
+                    });
                 }
             }
 
-            // 2c) True Snell's-Law Crystal Glass Refraction (2-pass: internal exit quartic + transmitted scene ray!)
-            glass_k_.clear();
-            hit_glass_idx_.assign(n_hits, -1);
-            for (std::size_t k = 0; k < n_hits; ++k) {
-                const int oi = primary_obj_[hit_pixels_[k]];
-                if (objs_[static_cast<std::size_t>(oi)].is_glass) {
-                    hit_glass_idx_[k] = static_cast<int>(glass_k_.size());
-                    glass_k_.push_back(k);
-                }
-            }
-            const std::size_t n_glass = glass_k_.size();
+            // 2c) True Snell's-Law Crystal Glass Refraction (Pass G1 internal exit ALWAYS runs in FAST+FULL!)
             if (n_glass > 0) {
-                glass_in_ro_x_.resize(n_glass);
-                glass_in_ro_y_.resize(n_glass);
-                glass_in_ro_z_.resize(n_glass);
-                glass_in_rd_x_.resize(n_glass);
-                glass_in_rd_y_.resize(n_glass);
-                glass_in_rd_z_.resize(n_glass);
-                glass_out_ro_x_.resize(n_glass);
-                glass_out_ro_y_.resize(n_glass);
-                glass_out_ro_z_.resize(n_glass);
-                glass_out_rd_x_.resize(n_glass);
-                glass_out_rd_y_.resize(n_glass);
-                glass_out_rd_z_.resize(n_glass);
-                glass_thick_.assign(n_glass, 0.25f);
-                glass_pix_.resize(n_glass);
-                refr_t_.assign(n_glass, 1e30f);
-                refr_obj_.assign(n_glass, -1);
-
-                // Pass G1: Refract into crystal glass & solve internal exit quartic ONLY against that exact torus!
-                // (<1ms build time, 100% pure polynomial solving!)
-                build_glass_internal_exit_batch(
-                    D, objs_, want_soa, want_f64, sec_batch_);
+                run_non_solver([&]() {
+                    glass_in_ro_x_.resize(n_glass); glass_in_ro_y_.resize(n_glass); glass_in_ro_z_.resize(n_glass);
+                    glass_in_rd_x_.resize(n_glass); glass_in_rd_y_.resize(n_glass); glass_in_rd_z_.resize(n_glass);
+                    glass_out_ro_x_.resize(n_glass); glass_out_ro_y_.resize(n_glass); glass_out_ro_z_.resize(n_glass);
+                    glass_out_rd_x_.resize(n_glass); glass_out_rd_y_.resize(n_glass); glass_out_rd_z_.resize(n_glass);
+                    glass_thick_.assign(n_glass, 0.25f);
+                    glass_pix_.resize(n_glass);
+                    refr_t_.assign(n_glass, 1e30f);
+                    refr_obj_.assign(n_glass, -1);
+                    build_glass_internal_exit_batch(D, objs_, want_soa, want_f64, sec_batch_);
+                });
                 if (sec_batch_.n > 0) {
+                    // === PURE PINNED SOLVER EXECUTION (Crystal Glass Internal Exit Quartics!) ===
                     const auto g1_0 = std::chrono::steady_clock::now();
                     auto g1t = ctx.solve_first_root_01(
                         kind, D, sec_batch_.n,
@@ -752,70 +937,74 @@ public:
                     m.solver_wall_ms += g1t.wall_ms;
                     m.solver_kernel_ms += g1t.kernel_ms;
 
-                    for (std::size_t i = 0; i < sec_batch_.n; ++i) {
-                        const std::size_t gi = sec_batch_.pix_idx[i];
-                        const int oi = sec_batch_.obj_idx[i];
-                        const auto& o = objs_[static_cast<std::size_t>(oi)];
-                        const float ix = glass_in_rd_x_[gi], iy = glass_in_rd_y_[gi], iz = glass_in_rd_z_[gi];
-                        if (hit_out_[i]) {
-                            const float te = sec_batch_.t_lo[i] + static_cast<float>(u_out_[i]) * (sec_batch_.t_hi[i] - sec_batch_.t_lo[i]);
-                            glass_thick_[gi] = std::max(0.02f, te);
-                            const float ex = glass_in_ro_x_[gi] + ix * te;
-                            const float ey = glass_in_ro_y_[gi] + iy * te;
-                            const float ez = glass_in_ro_z_[gi] + iz * te;
-                            Vec3 ne = compute_world_normal(o, {ex, ey, ez});
-                            // Ensure normal opposes internal ray d_in (points inward into glass)
-                            float nex = static_cast<float>(ne.x), ney = static_cast<float>(ne.y), nez = static_cast<float>(ne.z);
-                            if (ix * nex + iy * ney + iz * nez > 0.0f) {
-                                nex = -nex; ney = -ney; nez = -nez;
-                            }
-                            float ox, oy, oz;
-                            refract_f32(ix, iy, iz, nex, ney, nez, static_cast<float>(o.ior), ox, oy, oz);
-                            // Push slightly past exit surface along outward normal (-ne_in)
-                            glass_out_ro_x_[gi] = ex - nex * 3e-3f;
-                            glass_out_ro_y_[gi] = ey - ney * 3e-3f;
-                            glass_out_ro_z_[gi] = ez - nez * 3e-3f;
-                            glass_out_rd_x_[gi] = ox;
-                            glass_out_rd_y_[gi] = oy;
-                            glass_out_rd_z_[gi] = oz;
-                        } else {
-                            // Grazing thin edge fallback: transmit straight through
-                            glass_out_ro_x_[gi] = glass_in_ro_x_[gi];
-                            glass_out_ro_y_[gi] = glass_in_ro_y_[gi];
-                            glass_out_ro_z_[gi] = glass_in_ro_z_[gi];
-                            glass_out_rd_x_[gi] = ix;
-                            glass_out_rd_y_[gi] = iy;
-                            glass_out_rd_z_[gi] = iz;
-                        }
-                    }
-
-                    // Pass G2: Trace exiting refracted rays through the scene behind the crystal glass!
-                    for (std::size_t gi = 0; gi < n_glass; ++gi) glass_pix_[gi] = gi;
-                    build_ray_batch_fast(
-                        D, objs_, glass_out_ro_x_, glass_out_ro_y_, glass_out_ro_z_,
-                        glass_out_rd_x_, glass_out_rd_y_, glass_out_rd_z_, glass_pix_, 1e-4f, 40.0f,
-                        want_soa, want_f64, sec_batch_);
-                    if (sec_batch_.n > 0) {
-                        const auto g2_0 = std::chrono::steady_clock::now();
-                        auto g2t = ctx.solve_first_root_01(
-                            kind, D, sec_batch_.n,
-                            sec_batch_.soa_f32.data(), sec_batch_.aos_f32.data(),
-                            sec_batch_.soa_f64.data(), sec_batch_.aos_f64.data(),
-                            u_out_, hit_out_);
-                        const auto g2_1 = std::chrono::steady_clock::now();
-                        sec_solve_ms += std::chrono::duration<double, std::milli>(g2_1 - g2_0).count();
-                        m.rays_tested += g2t.rays;
-                        m.solver_wall_ms += g2t.wall_ms;
-                        m.solver_kernel_ms += g2t.kernel_ms;
+                    run_non_solver([&]() {
                         for (std::size_t i = 0; i < sec_batch_.n; ++i) {
+                            const std::size_t gi = sec_batch_.pix_idx[i];
+                            const int oi = sec_batch_.obj_idx[i];
+                            const auto& o = objs_[static_cast<std::size_t>(oi)];
+                            const float ix = glass_in_rd_x_[gi], iy = glass_in_rd_y_[gi], iz = glass_in_rd_z_[gi];
                             if (hit_out_[i]) {
-                                const std::size_t gi = sec_batch_.pix_idx[i];
-                                const float tw = sec_batch_.t_lo[i] + static_cast<float>(u_out_[i]) * (sec_batch_.t_hi[i] - sec_batch_.t_lo[i]);
-                                if (tw > 1e-4f && tw < refr_t_[gi]) {
-                                    refr_t_[gi] = tw;
-                                    refr_obj_[gi] = sec_batch_.obj_idx[i];
-                                }
+                                const float te = sec_batch_.t_lo[i] + static_cast<float>(u_out_[i]) * (sec_batch_.t_hi[i] - sec_batch_.t_lo[i]);
+                                glass_thick_[gi] = std::max(0.02f, te);
+                                const float ex = glass_in_ro_x_[gi] + ix * te;
+                                const float ey = glass_in_ro_y_[gi] + iy * te;
+                                const float ez = glass_in_ro_z_[gi] + iz * te;
+                                Vec3 ne = compute_world_normal(o, {ex, ey, ez});
+                                float nex = static_cast<float>(ne.x), ney = static_cast<float>(ne.y), nez = static_cast<float>(ne.z);
+                                if (ix * nex + iy * ney + iz * nez > 0.0f) { nex = -nex; ney = -ney; nez = -nez; }
+                                float ox, oy, oz;
+                                refract_f32(ix, iy, iz, nex, ney, nez, static_cast<float>(o.ior), ox, oy, oz);
+                                glass_out_ro_x_[gi] = ex - nex * 3e-3f;
+                                glass_out_ro_y_[gi] = ey - ney * 3e-3f;
+                                glass_out_ro_z_[gi] = ez - nez * 3e-3f;
+                                glass_out_rd_x_[gi] = ox;
+                                glass_out_rd_y_[gi] = oy;
+                                glass_out_rd_z_[gi] = oz;
+                            } else {
+                                glass_out_ro_x_[gi] = glass_in_ro_x_[gi];
+                                glass_out_ro_y_[gi] = glass_in_ro_y_[gi];
+                                glass_out_ro_z_[gi] = glass_in_ro_z_[gi];
+                                glass_out_rd_x_[gi] = ix;
+                                glass_out_rd_y_[gi] = iy;
+                                glass_out_rd_z_[gi] = iz;
                             }
+                        }
+                    });
+
+                    // Pass G2 (FULL optics mode): also refract secondary tori behind glass!
+                    // (Note: pyramids, spheres, cubes, cylinders & checkerboard ALWAYS refract in FAST+FULL!)
+                    if (optics >= 2) {
+                        run_non_solver([&]() {
+                            for (std::size_t gi = 0; gi < n_glass; ++gi) glass_pix_[gi] = gi;
+                            build_ray_batch_fast(
+                                D, objs_, glass_out_ro_x_, glass_out_ro_y_, glass_out_ro_z_,
+                                glass_out_rd_x_, glass_out_rd_y_, glass_out_rd_z_, glass_pix_, 1e-4f, 40.0f,
+                                want_soa, want_f64, sec_batch_);
+                        });
+                        if (sec_batch_.n > 0) {
+                            const auto g2_0 = std::chrono::steady_clock::now();
+                            auto g2t = ctx.solve_first_root_01(
+                                kind, D, sec_batch_.n,
+                                sec_batch_.soa_f32.data(), sec_batch_.aos_f32.data(),
+                                sec_batch_.soa_f64.data(), sec_batch_.aos_f64.data(),
+                                u_out_, hit_out_);
+                            const auto g2_1 = std::chrono::steady_clock::now();
+                            sec_solve_ms += std::chrono::duration<double, std::milli>(g2_1 - g2_0).count();
+                            m.rays_tested += g2t.rays;
+                            m.solver_wall_ms += g2t.wall_ms;
+                            m.solver_kernel_ms += g2t.kernel_ms;
+                            run_non_solver([&]() {
+                                for (std::size_t i = 0; i < sec_batch_.n; ++i) {
+                                    if (hit_out_[i]) {
+                                        const std::size_t gi = sec_batch_.pix_idx[i];
+                                        const float tw = sec_batch_.t_lo[i] + static_cast<float>(u_out_[i]) * (sec_batch_.t_hi[i] - sec_batch_.t_lo[i]);
+                                        if (tw > 1e-4f && tw < refr_t_[gi]) {
+                                            refr_t_[gi] = tw;
+                                            refr_obj_[gi] = sec_batch_.obj_idx[i];
+                                        }
+                                    }
+                                }
+                            });
                         }
                     }
                 }
@@ -824,64 +1013,63 @@ public:
         const auto sb_t1 = std::chrono::steady_clock::now();
         m.sec_build_ms = std::max(0.0, std::chrono::duration<double, std::milli>(sb_t1 - sb_t0).count() - sec_solve_ms);
 
-        // 3) Fast LUT-backed shading (memcpy background + shadowed-floor list + crystal glass refraction + chrome!)
+        // 3) Parallel Offloaded LUT-Backed Shading (runs on free helper cores -> 0% CPU on solver core!)
         const auto sh_t0 = std::chrono::steady_clock::now();
         const auto& lut = global_tonemap_lut();
         const bool has_floor = (cfg.preset != ScenePreset::DEEP_SPACE_CAD);
-        if (cfg.stage_heatmap) {
-            const std::uint32_t c_miss0 = lut.pack_hdr_bgra({0.03, 0.05, 0.10});
-            const std::uint32_t c_s1    = lut.pack_hdr_bgra({0.08, 0.30, 0.72});
-            const std::uint32_t c_hit1  = lut.pack_hdr_bgra({0.10, 0.80, 0.65});
-            const std::uint32_t c_multi = lut.pack_hdr_bgra({0.98, 0.72, 0.12});
-            for (std::size_t pi = 0; pi < n_pix; ++pi) {
-                const std::uint16_t cc = primary_cands_[pi];
-                if (cc == 0) out_fb[pi] = c_miss0;
-                else if (primary_obj_[pi] < 0) out_fb[pi] = c_s1;
-                else if (cc == 1) out_fb[pi] = c_hit1;
-                else out_fb[pi] = c_multi;
-            }
-        } else {
-            std::memcpy(out_fb.data(), cached_bg_bgra_.data(), n_pix * sizeof(std::uint32_t));
-            for (std::size_t pi : shadow_floor_hits_) {
-                out_fb[pi] = cached_bg_shadow_full_[pi];
-            }
-            for (std::size_t k = 0; k < n_hits; ++k) {
+
+        auto shade_range = [&](std::size_t k_beg, std::size_t k_end) {
+            for (std::size_t k = k_beg; k < k_end; ++k) {
                 const std::size_t pi = hit_pixels_[k];
                 const int oi = primary_obj_[pi];
                 const auto& o = objs_[static_cast<std::size_t>(oi)];
                 Vec3 col;
                 const int gi = (k < hit_glass_idx_.size()) ? hit_glass_idx_[k] : -1;
-                if (gi >= 0 && cfg.enable_reflections) {
-                    // Crystal glass Fresnel + Beer-Lambert jewel absorption + optical refraction!
+                if (gi >= 0 && optics >= 1) {
+                    const Vec3 rro{hit_ro_x_[k], hit_ro_y_[k], hit_ro_z_[k]};
                     const Vec3 rrd{refl_rd_x_[k], refl_rd_y_[k], refl_rd_z_[k]};
-                    Vec3 refl_col = studio_sky_color(rrd);
+                    Vec3 refl_col = evaluate_env_or_floor(rro, rrd, has_floor);
+                    double best_rt = 1e30;
                     if (refl_obj_[pi] >= 0) {
+                        best_rt = static_cast<double>(refl_t_[pi]);
                         const auto& ro_obj = objs_[static_cast<std::size_t>(refl_obj_[pi])];
-                        const Vec3 rro{hit_ro_x_[k], hit_ro_y_[k], hit_ro_z_[k]};
-                        refl_col = shade_surface_fast(ro_obj, rro + rrd * static_cast<double>(refl_t_[pi]), rrd, false, light_dir);
+                        refl_col = shade_surface_fast(ro_obj, rro + rrd * best_rt, rrd, false, light_dir);
                     }
+                    if (!props_.empty()) {
+                        const PropHit rph = trace_studio_props(props_, rro, rrd, 1e-4, best_rt);
+                        if (rph.idx >= 0) {
+                            refl_col = shade_prop_surface(props_[static_cast<std::size_t>(rph.idx)],
+                                                          rro + rrd * static_cast<double>(rph.t), rph.normal, rrd, false, light_dir);
+                        }
+                    }
+
                     const Vec3 tro{glass_out_ro_x_[static_cast<std::size_t>(gi)],
                                    glass_out_ro_y_[static_cast<std::size_t>(gi)],
                                    glass_out_ro_z_[static_cast<std::size_t>(gi)]};
                     const Vec3 trd{glass_out_rd_x_[static_cast<std::size_t>(gi)],
                                    glass_out_rd_y_[static_cast<std::size_t>(gi)],
                                    glass_out_rd_z_[static_cast<std::size_t>(gi)]};
-                    Vec3 trans_col;
+                    Vec3 trans_col = evaluate_env_or_floor(tro, trd, has_floor);
+                    double best_tt = 1e30;
                     const int bg_oi = refr_obj_[static_cast<std::size_t>(gi)];
                     if (bg_oi >= 0) {
+                        best_tt = static_cast<double>(refr_t_[static_cast<std::size_t>(gi)]);
                         const auto& bg_obj = objs_[static_cast<std::size_t>(bg_oi)];
-                        trans_col = shade_surface_fast(
-                            bg_obj, tro + trd * static_cast<double>(refr_t_[static_cast<std::size_t>(gi)]),
-                            trd, false, light_dir);
-                    } else {
-                        trans_col = evaluate_env_or_floor(tro, trd, has_floor);
+                        trans_col = shade_surface_fast(bg_obj, tro + trd * best_tt, trd, false, light_dir);
                     }
-                    // Beer-Lambert jewel tint based on actual analytical path length through glass!
+                    if (!props_.empty()) {
+                        const PropHit tph = trace_studio_props(props_, tro, trd, 1e-4, best_tt);
+                        if (tph.idx >= 0) {
+                            trans_col = shade_prop_surface(props_[static_cast<std::size_t>(tph.idx)],
+                                                           tro + trd * static_cast<double>(tph.t), tph.normal, trd, false, light_dir);
+                        }
+                    }
+
                     const double thick = static_cast<double>(glass_thick_[static_cast<std::size_t>(gi)]);
                     const Vec3 tint{
-                        std::exp(-(1.0 - o.albedo.x) * 2.1 * thick),
-                        std::exp(-(1.0 - o.albedo.y) * 2.1 * thick),
-                        std::exp(-(1.0 - o.albedo.z) * 2.1 * thick),
+                        std::exp(-(1.0 - o.albedo.x) * 2.0 * thick),
+                        std::exp(-(1.0 - o.albedo.y) * 2.0 * thick),
+                        std::exp(-(1.0 - o.albedo.z) * 2.0 * thick),
                     };
                     Vec3 n = hit_n_[k];
                     if (dot(n, primary_rd_[pi]) > 0.0) n = -n;
@@ -893,16 +1081,93 @@ public:
                           Vec3{1.15, 1.12, 1.08} * (1.25 * spec);
                 } else {
                     col = shade_surface_with_normal(o, hit_p_[k], hit_n_[k], primary_rd_[pi], in_shadow_[pi] != 0u, light_dir);
+                    const Vec3 rro{hit_ro_x_[k], hit_ro_y_[k], hit_ro_z_[k]};
+                    const Vec3 rrd{refl_rd_x_[k], refl_rd_y_[k], refl_rd_z_[k]};
+                    double best_rt = 1e30;
+                    Vec3 rcol{};
+                    bool has_r = false;
                     if (refl_obj_[pi] >= 0) {
+                        best_rt = static_cast<double>(refl_t_[pi]);
                         const auto& ro_obj = objs_[static_cast<std::size_t>(refl_obj_[pi])];
-                        const Vec3 rro{hit_ro_x_[k], hit_ro_y_[k], hit_ro_z_[k]};
-                        const Vec3 rrd{refl_rd_x_[k], refl_rd_y_[k], refl_rd_z_[k]};
-                        const Vec3 rp = rro + rrd * static_cast<double>(refl_t_[pi]);
-                        const Vec3 rcol = shade_surface_fast(ro_obj, rp, rrd, false, light_dir);
+                        rcol = shade_surface_fast(ro_obj, rro + rrd * best_rt, rrd, false, light_dir);
+                        has_r = true;
+                    }
+                    if (!props_.empty() && optics >= 1) {
+                        const PropHit rph = trace_studio_props(props_, rro, rrd, 1e-4, best_rt);
+                        if (rph.idx >= 0) {
+                            rcol = shade_prop_surface(props_[static_cast<std::size_t>(rph.idx)],
+                                                      rro + rrd * static_cast<double>(rph.t), rph.normal, rrd, false, light_dir);
+                            has_r = true;
+                        }
+                    }
+                    if (has_r) {
                         col = col * (1.0 - 0.35 * o.reflectivity) + rcol * (0.58 * o.reflectivity);
                     }
                 }
                 out_fb[pi] = lut.pack_hdr_bgra(col);
+            }
+        };
+
+        auto shade_props_range = [&](std::size_t p_beg, std::size_t p_end) {
+            for (std::size_t idx = p_beg; idx < p_end; ++idx) {
+                const std::size_t pi = prop_pixels_[idx];
+                const auto& pr = props_[static_cast<std::size_t>(prop_hit_idx_[pi])];
+                const Vec3 hp = cam_pos_ + primary_rd_[pi] * static_cast<double>(prop_hit_t_[pi]);
+                Vec3 n = prop_hit_n_[pi];
+                if (dot(n, primary_rd_[pi]) > 0.0) n = -n;
+                const bool sh = (optics >= 1) && trace_studio_props_any(props_, hp + n * 2e-3, light_dir, 1e-4, 40.0);
+                Vec3 col = shade_prop_surface(pr, hp, n, primary_rd_[pi], sh, light_dir);
+                if (optics >= 1 && pr.reflectivity > 0.2) {
+                    const Vec3 rrd = normalize(reflect(primary_rd_[pi], n));
+                    const Vec3 rro = hp + n * 2e-3;
+                    const PropHit rph = trace_studio_props(props_, rro, rrd, 1e-4, 40.0);
+                    if (rph.idx >= 0) {
+                        const Vec3 rcol = shade_prop_surface(
+                            props_[static_cast<std::size_t>(rph.idx)],
+                            rro + rrd * static_cast<double>(rph.t), rph.normal, rrd, false, light_dir);
+                        col = col * (1.0 - 0.30 * pr.reflectivity) + rcol * (0.50 * pr.reflectivity);
+                    } else if (has_floor && rrd.y < -1e-4) {
+                        const Vec3 fcol = evaluate_env_or_floor(rro, rrd, true);
+                        col = col * (1.0 - 0.20 * pr.reflectivity) + fcol * (0.35 * pr.reflectivity);
+                    }
+                }
+                out_fb[pi] = lut.pack_hdr_bgra(col);
+            }
+        };
+
+        if (cfg.stage_heatmap) {
+            run_non_solver([&]() {
+                const std::uint32_t c_miss0 = lut.pack_hdr_bgra({0.03, 0.05, 0.10});
+                const std::uint32_t c_s1    = lut.pack_hdr_bgra({0.08, 0.30, 0.72});
+                const std::uint32_t c_hit1  = lut.pack_hdr_bgra({0.10, 0.80, 0.65});
+                const std::uint32_t c_multi = lut.pack_hdr_bgra({0.98, 0.72, 0.12});
+                for (std::size_t pi = 0; pi < n_pix; ++pi) {
+                    const std::uint16_t cc = primary_cands_[pi];
+                    if (cc == 0) out_fb[pi] = c_miss0;
+                    else if (primary_obj_[pi] < 0) out_fb[pi] = c_s1;
+                    else if (cc == 1) out_fb[pi] = c_hit1;
+                    else out_fb[pi] = c_multi;
+                }
+            });
+        } else {
+            run_non_solver([&]() {
+                std::memcpy(out_fb.data(), cached_bg_bgra_.data(), n_pix * sizeof(std::uint32_t));
+                for (std::size_t pi : shadow_floor_hits_) {
+                    out_fb[pi] = cached_bg_shadow_full_[pi];
+                }
+            });
+            if (offload) {
+                offload->run_parallel(2, [&](std::size_t tid, std::size_t nt) {
+                    const std::size_t hb = (n_hits * tid) / nt;
+                    const std::size_t he = (n_hits * (tid + 1)) / nt;
+                    shade_range(hb, he);
+                    const std::size_t pb = (prop_pixels_.size() * tid) / nt;
+                    const std::size_t pe = (prop_pixels_.size() * (tid + 1)) / nt;
+                    shade_props_range(pb, pe);
+                });
+            } else {
+                shade_range(0, n_hits);
+                shade_props_range(0, prop_pixels_.size());
             }
         }
         const auto sh_t1 = std::chrono::steady_clock::now();
@@ -1043,6 +1308,11 @@ private:
 
     // Reusable per-frame scratch buffers (zero heap churn after frame 1!)
     std::vector<SceneObject> objs_;
+    std::vector<StudioProp> props_;
+    std::vector<int> prop_hit_idx_;
+    std::vector<float> prop_hit_t_;
+    std::vector<Vec3> prop_hit_n_;
+    std::vector<std::size_t> prop_pixels_;
     PolyBatchSingle primary_batch_;
     PolyBatchSingle sec_batch_;
     std::vector<double> u_out_, oracle_u_;
@@ -1335,7 +1605,8 @@ private:
     // Ultra-fast per-object shadow batch builder (2-stage SoA float cull + single-reserve raw-pointer emit!):
     void build_shadow_batch_fast(
         int W, int H, int D, const std::vector<SceneObject>& objs, const Camera& cam,
-        const Vec3& light_dir, bool want_soa, bool want_f64, PolyBatchSingle& out) {
+        const Vec3& light_dir, bool want_soa, bool want_f64, PolyBatchSingle& out,
+        bool include_surface_shadows = true) {
         out.clear_all(D);
         const bool fast_f32_torus = (!want_f64 && D == 4 && !objs.empty() && objs[0].shape == SurfaceShape::TORUS);
         const bool store_col_f32 = fast_f32_torus && want_soa;
@@ -1469,7 +1740,8 @@ private:
                 }
             }
 
-            // 2) Surface-to-surface shadows: tight AVX2-friendly SoA float cull + raw-pointer emit!
+            // 2) Surface-to-surface shadows (FULL optics mode only!)
+            if (!include_surface_shadows) continue;
             cand_idx_.clear();
             const float y_max = cy + rad;
             for (std::size_t k = 0; k < n_hits; ++k) {
@@ -2036,8 +2308,12 @@ inline void draw_showcase_hud(
         // Row 2: Crystal Glass & Reflections/Shadows Toggles + Save PNG Button
         draw_ui_button(fb, W, H, L.toggle_glass, cfg.enable_glass ? "GLASS: ON" : "GLASS: OFF",
                        cfg.enable_glass, hov == UiControlId::TOGGLE_GLASS, 65, 215, 250);
-        draw_ui_button(fb, W, H, L.toggle_refl, cfg.enable_reflections ? "REFL/SH: ON" : "REFL/SH: OFF",
-                       cfg.enable_reflections, hov == UiControlId::TOGGLE_REFL, 70, 230, 155);
+        const char* opt_lbl = (!cfg.enable_reflections || cfg.optics_mode == 0)
+                                  ? "OPTICS: OFF"
+                                  : (cfg.optics_mode == 1 ? "OPTICS: FAST" : "OPTICS: FULL");
+        draw_ui_button(fb, W, H, L.toggle_refl, opt_lbl,
+                       cfg.enable_reflections && cfg.optics_mode > 0, hov == UiControlId::TOGGLE_REFL,
+                       cfg.optics_mode == 2 ? 245 : 70, cfg.optics_mode == 2 ? 175 : 230, cfg.optics_mode == 2 ? 60 : 155);
         draw_ui_button(fb, W, H, L.btn_save_png, flash_save ? "SAVED!" : "SAVE PNG",
                        flash_save, hov == UiControlId::BTN_SAVE_PNG, 120, 235, 175);
 

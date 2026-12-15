@@ -23,6 +23,17 @@
 #endif
 #endif
 
+#if defined(SHOWCASE_HAS_EIGEN)
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4127 4244 4267 4456 4458 4459)
+#endif
+#include <Eigen/Eigenvalues>
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+#endif
+
 #if defined(SHOWCASE_HAS_OPENMP) && defined(_OPENMP)
 #include <omp.h>
 #endif
@@ -45,6 +56,7 @@ enum class SolverKind {
     POLYPP_CUDA_FP64,
     YUKSEL_CPU_FP32,
     YUKSEL_CPU_FP64,
+    EIGEN_CPU_FP64,
     FERRARI_CPU_FP32,
     COUNT
 };
@@ -69,6 +81,12 @@ inline bool solver_is_available(SolverKind k) {
 #else
             return false;
 #endif
+        case SolverKind::EIGEN_CPU_FP64:
+#if defined(SHOWCASE_HAS_EIGEN)
+            return true;
+#else
+            return false;
+#endif
         default:
             return false;
     }
@@ -81,7 +99,7 @@ inline bool solver_uses_soa(SolverKind k) {
 
 inline bool solver_uses_f64(SolverKind k) {
     return k == SolverKind::POLYPP_CPU_FP64 || k == SolverKind::POLYPP_CUDA_FP64 ||
-           k == SolverKind::YUKSEL_CPU_FP64;
+           k == SolverKind::YUKSEL_CPU_FP64 || k == SolverKind::EIGEN_CPU_FP64;
 }
 
 inline bool solver_is_cuda(SolverKind k) {
@@ -97,6 +115,7 @@ inline const char* solver_name(SolverKind k, bool single_threaded = false) {
             case SolverKind::POLYPP_CUDA_FP64: return "polypp CUDA FP64 (RTX 4060)";
             case SolverKind::YUKSEL_CPU_FP32:  return "Yuksel cyPoly FP32 (1C)";
             case SolverKind::YUKSEL_CPU_FP64:  return "Yuksel cyPoly FP64 (1C)";
+            case SolverKind::EIGEN_CPU_FP64:   return "Eigen 3.4 Companion FP64 (1C)";
             case SolverKind::FERRARI_CPU_FP32: return "Classic Ferrari FP32 (1C)";
             default: return "Unknown";
         }
@@ -108,6 +127,7 @@ inline const char* solver_name(SolverKind k, bool single_threaded = false) {
         case SolverKind::POLYPP_CUDA_FP64: return "polypp CUDA FP64 (RTX 4060)";
         case SolverKind::YUKSEL_CPU_FP32:  return "Yuksel cyPoly FP32 (OMP)";
         case SolverKind::YUKSEL_CPU_FP64:  return "Yuksel cyPoly FP64 (OMP)";
+        case SolverKind::EIGEN_CPU_FP64:   return "Eigen 3.4 Companion FP64 (OMP)";
         case SolverKind::FERRARI_CPU_FP32: return "Classic Ferrari FP32 (OMP)";
         default: return "Unknown";
     }
@@ -121,6 +141,7 @@ inline const char* solver_short_id(SolverKind k) {
         case SolverKind::POLYPP_CUDA_FP64: return "polypp_cuda_f64";
         case SolverKind::YUKSEL_CPU_FP32:  return "yuksel_cpu_f32";
         case SolverKind::YUKSEL_CPU_FP64:  return "yuksel_cpu_f64";
+        case SolverKind::EIGEN_CPU_FP64:   return "eigen_cpu_f64";
         case SolverKind::FERRARI_CPU_FP32: return "ferrari_cpu_f32";
         default: return "unknown";
     }
@@ -386,6 +407,72 @@ public:
                     bool ok = false;
                     if (D == 4) ok = cy::PolynomialFirstRoot<4, double>(r, c, 0.0, 1.0, 1e-12);
                     else if (D == 6) ok = cy::PolynomialFirstRoot<6, double>(r, c, 0.0, 1.0, 1e-12);
+                    out_t[static_cast<std::size_t>(i)] = ok ? r : 0.0;
+                    out_hit[static_cast<std::size_t>(i)] = ok ? 1u : 0u;
+                }
+            }
+            const auto t1 = std::chrono::steady_clock::now();
+            timing.wall_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+            timing.kernel_ms = timing.wall_ms;
+            return timing;
+        }
+#endif
+
+#if defined(SHOWCASE_HAS_EIGEN)
+        if (kind == SolverKind::EIGEN_CPU_FP64) {
+            const int stride = D + 1;
+            auto solve_one_eigen = [&](const double* c, double& out_r) noexcept -> bool {
+                const double lead = c[D];
+                if (std::fabs(lead) < 1e-30) return false;
+                const double inv = -1.0 / lead;
+                double best = 2.0;
+                bool hit = false;
+                if (D == 4) {
+                    Eigen::Matrix<double, 4, 4> M = Eigen::Matrix<double, 4, 4>::Zero();
+                    M(1, 0) = 1.0; M(2, 1) = 1.0; M(3, 2) = 1.0;
+                    M(0, 3) = c[0] * inv; M(1, 3) = c[1] * inv; M(2, 3) = c[2] * inv; M(3, 3) = c[3] * inv;
+                    Eigen::EigenSolver<Eigen::Matrix<double, 4, 4>> es(M, false);
+                    const auto ev = es.eigenvalues();
+                    for (int k = 0; k < 4; ++k) {
+                        const double re = ev[k].real(), im = ev[k].imag();
+                        if (std::fabs(im) <= 1e-6 && re >= -1e-6 && re <= 1.0 + 1e-6) {
+                            const double rc = (re < 0.0) ? 0.0 : ((re > 1.0) ? 1.0 : re);
+                            if (rc < best) { best = rc; hit = true; }
+                        }
+                    }
+                } else if (D == 6) {
+                    Eigen::Matrix<double, 6, 6> M = Eigen::Matrix<double, 6, 6>::Zero();
+                    for (int r = 1; r < 6; ++r) M(r, r - 1) = 1.0;
+                    for (int r = 0; r < 6; ++r) M(r, 5) = c[r] * inv;
+                    Eigen::EigenSolver<Eigen::Matrix<double, 6, 6>> es(M, false);
+                    const auto ev = es.eigenvalues();
+                    for (int k = 0; k < 6; ++k) {
+                        const double re = ev[k].real(), im = ev[k].imag();
+                        if (std::fabs(im) <= 1e-6 && re >= -1e-6 && re <= 1.0 + 1e-6) {
+                            const double rc = (re < 0.0) ? 0.0 : ((re > 1.0) ? 1.0 : re);
+                            if (rc < best) { best = rc; hit = true; }
+                        }
+                    }
+                }
+                if (hit) out_r = best;
+                return hit;
+            };
+            const auto t0 = std::chrono::steady_clock::now();
+            if (single_threaded_) {
+                for (std::size_t i = 0; i < N; ++i) {
+                    double r = 0.0;
+                    const bool ok = solve_one_eigen(coeffs_aos_f64 + i * static_cast<std::size_t>(stride), r);
+                    out_t[i] = ok ? r : 0.0;
+                    out_hit[i] = ok ? 1u : 0u;
+                }
+            } else {
+#if defined(SHOWCASE_HAS_OPENMP) && defined(_OPENMP)
+#pragma omp parallel for schedule(dynamic, 16)
+#endif
+                for (std::int64_t i = 0; i < static_cast<std::int64_t>(N); ++i) {
+                    double r = 0.0;
+                    const bool ok = solve_one_eigen(
+                        coeffs_aos_f64 + static_cast<std::size_t>(i) * static_cast<std::size_t>(stride), r);
                     out_t[static_cast<std::size_t>(i)] = ok ? r : 0.0;
                     out_hit[static_cast<std::size_t>(i)] = ok ? 1u : 0u;
                 }
