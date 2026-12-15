@@ -945,27 +945,70 @@ int run_gui_x11(const ShowcaseConfig& init_cfg) {
     pin_current_thread_to_core(engine.core_plan().ui_core);
 
     const int scr = DefaultScreen(dpy);
-    Window win = XCreateSimpleWindow(
-        dpy, RootWindow(dpy, scr), 40, 40,
-        static_cast<unsigned>(init_cfg.width), static_cast<unsigned>(init_cfg.height), 1,
-        BlackPixel(dpy, scr), WhitePixel(dpy, scr));
+    Visual* vis = DefaultVisual(dpy, scr);
+    int depth = DefaultDepth(dpy, scr);
+    XVisualInfo vinfo{};
+    Colormap cmap = DefaultColormap(dpy, scr);
+    bool custom_cmap = false;
+    if (XMatchVisualInfo(dpy, scr, 24, TrueColor, &vinfo)) {
+        vis = vinfo.visual;
+        depth = vinfo.depth;
+        cmap = XCreateColormap(dpy, RootWindow(dpy, scr), vis, AllocNone);
+        custom_cmap = true;
+    }
+
+    XSetWindowAttributes swa{};
+    swa.colormap = cmap;
+    swa.background_pixel = 0xFF0A0E16u;
+    swa.border_pixel = 0;
+    swa.event_mask = StructureNotifyMask | ExposureMask | KeyPressMask |
+                     ButtonPressMask | ButtonReleaseMask | PointerMotionMask;
+    Window win = XCreateWindow(
+        dpy, RootWindow(dpy, scr), 60, 60,
+        static_cast<unsigned>(init_cfg.width), static_cast<unsigned>(init_cfg.height), 0,
+        depth, InputOutput, vis,
+        CWColormap | CWBackPixel | CWBorderPixel | CWEventMask, &swa);
+
     char title[256];
     std::snprintf(title, sizeof(title),
                   "polypp Ray-Tracing Showcase | Pinned Cores: UI=#%d  Left=#%d  Right=#%d",
                   engine.core_plan().ui_core, engine.core_plan().left_core, engine.core_plan().right_core);
     XStoreName(dpy, win, title);
-    XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask);
+
+    // Explicit WM_CLASS & WM_NORMAL_HINTS (critical for WSLg Weston/XWayland RAIL compositor!)
+    XClassHint* ch = XAllocClassHint();
+    if (ch) {
+        ch->res_name = const_cast<char*>("polypp_showcase");
+        ch->res_class = const_cast<char*>("PolyppShowcase");
+        XSetClassHint(dpy, win, ch);
+        XFree(ch);
+    }
+    XSizeHints* sh = XAllocSizeHints();
+    if (sh) {
+        sh->flags = PSize | PMinSize | PMaxSize;
+        sh->width = sh->min_width = sh->max_width = init_cfg.width;
+        sh->height = sh->min_height = sh->max_height = init_cfg.height;
+        XSetWMNormalHints(dpy, win, sh);
+        XFree(sh);
+    }
+
     Atom wm_delete = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
     XSetWMProtocols(dpy, win, &wm_delete, 1);
-    XMapWindow(dpy, win);
+    XMapRaised(dpy, win);
+    XSync(dpy, False);
 
-    GC gc = DefaultGC(dpy, scr);
-    Visual* vis = DefaultVisual(dpy, scr);
-    const int depth = DefaultDepth(dpy, scr);
+    GC gc = XCreateGC(dpy, win, 0, nullptr);
 
     engine.start();
 
-    std::vector<std::uint32_t> fb;
+    std::vector<std::uint32_t> fb(
+        static_cast<std::size_t>(init_cfg.width) * static_cast<std::size_t>(init_cfg.height),
+        pack_bgra(10, 14, 22));
+    XImage* ximg = XCreateImage(
+        dpy, vis, static_cast<unsigned>(depth), ZPixmap, 0,
+        reinterpret_cast<char*>(fb.data()),
+        static_cast<unsigned>(init_cfg.width), static_cast<unsigned>(init_cfg.height),
+        32, init_cfg.width * 4);
     SolverFrameMetrics ml{}, mr{};
     bool running = true;
     bool drag_split = false, drag_orbit = false;
@@ -975,7 +1018,8 @@ int run_gui_x11(const ShowcaseConfig& init_cfg) {
     int last_mx = 0, last_my = 0;
     int shot_idx = 0;
 
-    constexpr auto kUiPeriod = std::chrono::microseconds(16667);
+    // 30 Hz X11 present cap prevents flooding XWayland Unix socket with 3.7 MB raw frames
+    constexpr auto kUiPeriod = std::chrono::microseconds(33333);
     auto next_present = std::chrono::steady_clock::now();
 
     while (running) {
@@ -1090,15 +1134,12 @@ int run_gui_x11(const ShowcaseConfig& init_cfg) {
         if (ui.save_flash_frames > 0) --ui.save_flash_frames;
         engine.composite_frame(fb, ml, mr, &ui);
 
-        XImage* img = XCreateImage(
-            dpy, vis, static_cast<unsigned>(depth), ZPixmap, 0,
-            reinterpret_cast<char*>(fb.data()),
-            static_cast<unsigned>(init_cfg.width), static_cast<unsigned>(init_cfg.height), 32, 0);
-        XPutImage(dpy, win, gc, img, 0, 0, 0, 0,
-                  static_cast<unsigned>(init_cfg.width), static_cast<unsigned>(init_cfg.height));
-        img->data = nullptr;
-        XDestroyImage(img);
-        XFlush(dpy);
+        if (ximg) {
+            ximg->data = reinterpret_cast<char*>(fb.data());
+            XPutImage(dpy, win, gc, ximg, 0, 0, 0, 0,
+                      static_cast<unsigned>(init_cfg.width), static_cast<unsigned>(init_cfg.height));
+            XSync(dpy, False);
+        }
 
         if (save_png_req) {
             save_png_req = false;
@@ -1115,7 +1156,13 @@ int run_gui_x11(const ShowcaseConfig& init_cfg) {
     }
 
     engine.stop();
+    if (ximg) {
+        ximg->data = nullptr;
+        XDestroyImage(ximg);
+    }
+    XFreeGC(dpy, gc);
     XDestroyWindow(dpy, win);
+    if (custom_cmap) XFreeColormap(dpy, cmap);
     XCloseDisplay(dpy);
     return 0;
 }
