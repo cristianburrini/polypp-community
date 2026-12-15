@@ -970,6 +970,8 @@ int run_gui_x11(const ShowcaseConfig& init_cfg) {
     bool running = true;
     bool drag_split = false, drag_orbit = false;
     bool reset_auto_ema = false;
+    bool save_png_req = false;
+    UiInteractionState ui{};
     int last_mx = 0, last_my = 0;
     int shot_idx = 0;
 
@@ -983,31 +985,52 @@ int run_gui_x11(const ShowcaseConfig& init_cfg) {
             if (ev.type == ClientMessage && static_cast<Atom>(ev.xclient.data.l[0]) == wm_delete) {
                 running = false;
             } else if (ev.type == ButtonPress) {
+                const int mx = ev.xbutton.x;
+                const int my = ev.xbutton.y;
                 if (ev.xbutton.button == Button1) {
-                    drag_split = true;
-                    engine.mutate_config([&](ShowcaseConfig& c) {
-                        c.split_mode = true;
-                        c.split_frac = std::max(0.02, std::min(0.98, static_cast<double>(ev.xbutton.x) / init_cfg.width));
-                    });
+                    if (handle_ui_panel_mousedown(
+                            engine, ui, init_cfg.width, init_cfg.height, mx, my,
+                            save_png_req, reset_auto_ema)) {
+                        // Handled by clickable Settings Panel (buttons / sliders)
+                    } else {
+                        drag_split = true;
+                        engine.mutate_config([&](ShowcaseConfig& c) {
+                            c.split_mode = true;
+                            c.split_frac = std::max(0.02, std::min(0.98, static_cast<double>(mx) / init_cfg.width));
+                        });
+                    }
                 } else if (ev.xbutton.button == Button3) {
-                    drag_orbit = true;
-                    last_mx = ev.xbutton.x;
-                    last_my = ev.xbutton.y;
+                    if (my < init_cfg.height - kSettingsPanelHeight) {
+                        drag_orbit = true;
+                        last_mx = mx;
+                        last_my = my;
+                    }
                 }
             } else if (ev.type == ButtonRelease) {
                 drag_split = false;
                 drag_orbit = false;
+                ui.active_drag = UiControlId::NONE;
             } else if (ev.type == MotionNotify) {
-                if (drag_split) {
+                const int mx = ev.xmotion.x;
+                const int my = ev.xmotion.y;
+                ui.mouse_x = mx;
+                ui.mouse_y = my;
+                if (ui.active_drag != UiControlId::NONE) {
+                    const UiPanelLayout L = UiPanelLayout::compute(init_cfg.width, init_cfg.height);
+                    apply_ui_slider(engine, L, ui.active_drag, mx, reset_auto_ema);
+                } else if (drag_split) {
                     engine.mutate_config([&](ShowcaseConfig& c) {
-                        c.split_frac = std::max(0.02, std::min(0.98, static_cast<double>(ev.xmotion.x) / init_cfg.width));
+                        c.split_frac = std::max(0.02, std::min(0.98, static_cast<double>(mx) / init_cfg.width));
                     });
                 } else if (drag_orbit) {
-                    const double dyaw = static_cast<double>(ev.xmotion.x - last_mx) * 0.006;
-                    const double dpitch = static_cast<double>(ev.xmotion.y - last_my) * 0.006;
-                    last_mx = ev.xmotion.x;
-                    last_my = ev.xmotion.y;
+                    const double dyaw = static_cast<double>(mx - last_mx) * 0.006;
+                    const double dpitch = static_cast<double>(my - last_my) * 0.006;
+                    last_mx = mx;
+                    last_my = my;
                     engine.mutate_config([&](ShowcaseConfig& c) { c.cam_yaw += dyaw; c.cam_pitch += dpitch; });
+                } else if (init_cfg.width >= 1040) {
+                    const UiPanelLayout L = UiPanelLayout::compute(init_cfg.width, init_cfg.height);
+                    ui.hover = L.hit_test(mx, my);
                 }
             } else if (ev.type == KeyPress) {
                 const KeySym ks = XLookupKeysym(&ev.xkey, 0);
@@ -1027,11 +1050,23 @@ int run_gui_x11(const ShowcaseConfig& init_cfg) {
                     });
                     reset_auto_ema = true;
                 }
+                else if (ks == XK_u || ks == XK_U) {
+                    engine.mutate_config([](ShowcaseConfig& c) {
+                        c.pace_mode = (c.pace_mode == PaceMode::UNCAPPED) ? PaceMode::AUTO_80_PCT : PaceMode::UNCAPPED;
+                    });
+                    reset_auto_ema = true;
+                }
                 else if (ks == XK_Up) engine.mutate_config([](ShowcaseConfig& c) { c.pace_mode = PaceMode::FIXED_FPS; c.manual_target_fps = step_target_fps(c.target_fps, +1); c.target_fps = c.manual_target_fps; });
                 else if (ks == XK_Down) engine.mutate_config([](ShowcaseConfig& c) { c.pace_mode = PaceMode::FIXED_FPS; c.manual_target_fps = step_target_fps(c.target_fps, -1); c.target_fps = c.manual_target_fps; });
                 else if (ks == XK_m || ks == XK_M) { engine.mutate_config([](ShowcaseConfig& c) { c.diff_microscope = !c.diff_microscope; }); reset_auto_ema = true; }
                 else if (ks == XK_h || ks == XK_H) engine.mutate_config([](ShowcaseConfig& c) { c.stage_heatmap = !c.stage_heatmap; });
-                else if (ks == XK_b || ks == XK_B) { engine.mutate_config([](ShowcaseConfig& c) { c.enable_reflections = !c.enable_reflections; }); reset_auto_ema = true; }
+                else if (ks == XK_b || ks == XK_B) {
+                    engine.mutate_config([](ShowcaseConfig& c) {
+                        c.optics_mode = (c.optics_mode + 1) % 3;
+                        c.enable_reflections = (c.optics_mode > 0);
+                    });
+                    reset_auto_ema = true;
+                }
                 else if (ks == XK_g || ks == XK_G) { engine.mutate_config([](ShowcaseConfig& c) { c.enable_glass = !c.enable_glass; }); reset_auto_ema = true; }
                 else if (ks == XK_v || ks == XK_V) { engine.mutate_config([](ShowcaseConfig& c) { c.render_scale = (c.render_scale + 1) % 3; }); reset_auto_ema = true; }
                 else if (ks == XK_Tab) engine.mutate_config([](ShowcaseConfig& c) {
@@ -1043,10 +1078,8 @@ int run_gui_x11(const ShowcaseConfig& init_cfg) {
                 else if (ks == XK_plus || ks == XK_equal) { engine.mutate_config([](ShowcaseConfig& c) { c.workload_mult = std::min(8, c.workload_mult + 1); }); reset_auto_ema = true; }
                 else if (ks == XK_minus) { engine.mutate_config([](ShowcaseConfig& c) { c.workload_mult = std::max(1, c.workload_mult - 1); }); reset_auto_ema = true; }
                 else if (ks == XK_s || ks == XK_S) {
-                    char name[128];
-                    std::snprintf(name, sizeof(name), "polypp_showcase_%03d.png", ++shot_idx);
-                    write_png_rgb(name, init_cfg.width, init_cfg.height, fb.data());
-                    std::printf("Saved screenshot: %s\n", name);
+                    save_png_req = true;
+                    ui.save_flash_frames = 24;
                 }
             }
         }
@@ -1054,7 +1087,8 @@ int run_gui_x11(const ShowcaseConfig& init_cfg) {
 
         engine.tick_ui(reset_auto_ema);
         reset_auto_ema = false;
-        engine.composite_frame(fb, ml, mr);
+        if (ui.save_flash_frames > 0) --ui.save_flash_frames;
+        engine.composite_frame(fb, ml, mr, &ui);
 
         XImage* img = XCreateImage(
             dpy, vis, static_cast<unsigned>(depth), ZPixmap, 0,
@@ -1065,6 +1099,14 @@ int run_gui_x11(const ShowcaseConfig& init_cfg) {
         img->data = nullptr;
         XDestroyImage(img);
         XFlush(dpy);
+
+        if (save_png_req) {
+            save_png_req = false;
+            char name[128];
+            std::snprintf(name, sizeof(name), "polypp_showcase_%03d.png", ++shot_idx);
+            write_png_rgb(name, init_cfg.width, init_cfg.height, fb.data());
+            std::printf("Saved screenshot: %s\n", name);
+        }
 
         next_present += kUiPeriod;
         const auto now = std::chrono::steady_clock::now();
