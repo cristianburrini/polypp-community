@@ -10,6 +10,11 @@
 #endif
 
 #if defined(SHOWCASE_HAS_YUKSEL)
+#if !defined(__x86_64__) && !defined(_M_X64) && !defined(__i386__) && !defined(_M_IX86)
+#ifndef CY_NO_INTRIN_H
+#define CY_NO_INTRIN_H
+#endif
+#endif
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
