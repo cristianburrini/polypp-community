@@ -275,7 +275,7 @@ otool -L "${FINAL_EXE}"
 echo "--- otool -L (libpolypp.2.dylib) ---"
 otool -L "${FINAL_DYLIB}"
 
-if otool -L "${FINAL_EXE}" "${FINAL_DYLIB}" | grep -E "libomp|/opt/homebrew|/usr/local|${WORK_DIR}"; then
+if otool -L "${FINAL_EXE}" "${FINAL_DYLIB}" | grep '^[[:space:]]' | grep -E "libomp|/opt/homebrew|/usr/local|${WORK_DIR}"; then
     echo "FAIL: forbidden external or build-path dependency detected!" >&2
     exit 1
 fi
