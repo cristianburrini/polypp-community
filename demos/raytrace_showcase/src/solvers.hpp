@@ -106,13 +106,35 @@ inline bool solver_is_cuda(SolverKind k) {
     return k == SolverKind::POLYPP_CUDA_FP32 || k == SolverKind::POLYPP_CUDA_FP64;
 }
 
+inline const char* polypp_cpu_label(bool is_f64, bool single_threaded) {
+    const int isa = polypp_get_active_isa();
+    if (single_threaded) {
+        switch (isa) {
+            case POLYPP_ISA_NEON:     return is_f64 ? "polypp CPU FP64 (NEON 1C)"     : "polypp CPU FP32 (NEON 1C)";
+            case POLYPP_ISA_SVE:      return is_f64 ? "polypp CPU FP64 (SVE 1C)"      : "polypp CPU FP32 (SVE 1C)";
+            case POLYPP_ISA_AVX512:   return is_f64 ? "polypp CPU FP64 (AVX512 1C)"   : "polypp CPU FP32 (AVX512 1C)";
+            case POLYPP_ISA_AVX2_FMA: return is_f64 ? "polypp CPU FP64 (AVX2+FMA 1C)" : "polypp CPU FP32 (AVX2+FMA 1C)";
+            case POLYPP_ISA_AVX2:     return is_f64 ? "polypp CPU FP64 (AVX2 1C)"     : "polypp CPU FP32 (AVX2 1C)";
+            default:                  return is_f64 ? "polypp CPU FP64 (SCALAR 1C)"   : "polypp CPU FP32 (SCALAR 1C)";
+        }
+    }
+    switch (isa) {
+        case POLYPP_ISA_NEON:     return is_f64 ? "polypp CPU FP64 (NEON)"     : "polypp CPU FP32 (NEON)";
+        case POLYPP_ISA_SVE:      return is_f64 ? "polypp CPU FP64 (SVE)"      : "polypp CPU FP32 (SVE)";
+        case POLYPP_ISA_AVX512:   return is_f64 ? "polypp CPU FP64 (AVX512)"   : "polypp CPU FP32 (AVX512)";
+        case POLYPP_ISA_AVX2_FMA: return is_f64 ? "polypp CPU FP64 (AVX2+FMA)" : "polypp CPU FP32 (AVX2+FMA)";
+        case POLYPP_ISA_AVX2:     return is_f64 ? "polypp CPU FP64 (AVX2)"     : "polypp CPU FP32 (AVX2)";
+        default:                  return is_f64 ? "polypp CPU FP64 (SCALAR)"   : "polypp CPU FP32 (SCALAR)";
+    }
+}
+
 inline const char* solver_name(SolverKind k, bool single_threaded = false) {
     if (single_threaded) {
         switch (k) {
-            case SolverKind::POLYPP_CPU_FP32:  return "polypp CPU FP32 (AVX2 1C)";
-            case SolverKind::POLYPP_CPU_FP64:  return "polypp CPU FP64 (AVX2 1C)";
-            case SolverKind::POLYPP_CUDA_FP32: return "polypp CUDA FP32 (RTX 4060)";
-            case SolverKind::POLYPP_CUDA_FP64: return "polypp CUDA FP64 (RTX 4060)";
+            case SolverKind::POLYPP_CPU_FP32:  return polypp_cpu_label(false, true);
+            case SolverKind::POLYPP_CPU_FP64:  return polypp_cpu_label(true, true);
+            case SolverKind::POLYPP_CUDA_FP32: return "polypp CUDA FP32 (GPU)";
+            case SolverKind::POLYPP_CUDA_FP64: return "polypp CUDA FP64 (GPU)";
             case SolverKind::YUKSEL_CPU_FP32:  return "Yuksel cyPoly FP32 (1C)";
             case SolverKind::YUKSEL_CPU_FP64:  return "Yuksel cyPoly FP64 (1C)";
             case SolverKind::EIGEN_CPU_FP64:   return "Eigen 3.4 Companion FP64 (1C)";
@@ -121,10 +143,10 @@ inline const char* solver_name(SolverKind k, bool single_threaded = false) {
         }
     }
     switch (k) {
-        case SolverKind::POLYPP_CPU_FP32:  return "polypp CPU FP32 (AVX2+FMA)";
-        case SolverKind::POLYPP_CPU_FP64:  return "polypp CPU FP64 (AVX2+FMA)";
-        case SolverKind::POLYPP_CUDA_FP32: return "polypp CUDA FP32 (RTX 4060)";
-        case SolverKind::POLYPP_CUDA_FP64: return "polypp CUDA FP64 (RTX 4060)";
+        case SolverKind::POLYPP_CPU_FP32:  return polypp_cpu_label(false, false);
+        case SolverKind::POLYPP_CPU_FP64:  return polypp_cpu_label(true, false);
+        case SolverKind::POLYPP_CUDA_FP32: return "polypp CUDA FP32 (GPU)";
+        case SolverKind::POLYPP_CUDA_FP64: return "polypp CUDA FP64 (GPU)";
         case SolverKind::YUKSEL_CPU_FP32:  return "Yuksel cyPoly FP32 (OMP)";
         case SolverKind::YUKSEL_CPU_FP64:  return "Yuksel cyPoly FP64 (OMP)";
         case SolverKind::EIGEN_CPU_FP64:   return "Eigen 3.4 Companion FP64 (OMP)";

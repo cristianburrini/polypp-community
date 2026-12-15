@@ -11,6 +11,22 @@
 #include <cctype>
 #include <cstring>
 
+static void stop_cocoa_runloop(void) {
+    [NSApp stop:nil];
+    NSEvent* wakeup = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                         location:NSZeroPoint
+                                    modifierFlags:0
+                                        timestamp:0
+                                     windowNumber:0
+                                          context:nil
+                                          subtype:0
+                                            data1:0
+                                            data2:0];
+    if (wakeup) {
+        [NSApp postEvent:wakeup atStart:YES];
+    }
+}
+
 @interface PolyppShowcaseView : NSView {
 @public
     showcase::CocoaHostCallbacks* _cb;
@@ -43,7 +59,7 @@
 - (void)presentNextFrame {
     if (!_cb || !_cb->on_frame) return;
     if (!_cb->on_frame(_fb)) {
-        [NSApp terminate:nil];
+        stop_cocoa_runloop();
         return;
     }
     [self setNeedsDisplay:YES];
@@ -153,12 +169,17 @@
 @end
 
 @interface PolyppWindowDelegate : NSObject <NSWindowDelegate>
+- (void)quitMenuAction:(id)sender;
 @end
 
 @implementation PolyppWindowDelegate
 - (void)windowWillClose:(NSNotification*)notification {
     (void)notification;
-    [NSApp terminate:nil];
+    stop_cocoa_runloop();
+}
+- (void)quitMenuAction:(id)sender {
+    (void)sender;
+    stop_cocoa_runloop();
 }
 @end
 
@@ -168,6 +189,21 @@ int run_cocoa_window(int width, int height, const std::string& title, CocoaHostC
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+
+        PolyppWindowDelegate* delegate = [[PolyppWindowDelegate alloc] init];
+
+        // Minimal macOS application menu so Cmd+Q / Cmd+W behave natively in .app bundles.
+        NSMenu* mainMenu = [[NSMenu alloc] init];
+        NSMenuItem* appMenuItem = [[NSMenuItem alloc] init];
+        [mainMenu addItem:appMenuItem];
+        NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"polypp Raytrace Showcase"];
+        NSMenuItem* quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit polypp Raytrace Showcase"
+                                                          action:@selector(quitMenuAction:)
+                                                   keyEquivalent:@"q"];
+        [quitItem setTarget:delegate];
+        [appMenu addItem:quitItem];
+        [appMenuItem setSubmenu:appMenu];
+        [NSApp setMainMenu:mainMenu];
 
         const NSRect frame = NSMakeRect(60.0, 60.0, static_cast<CGFloat>(width), static_cast<CGFloat>(height));
         const NSWindowStyleMask style =
@@ -179,16 +215,16 @@ int run_cocoa_window(int width, int height, const std::string& title, CocoaHostC
                                                         defer:NO];
         [win setTitle:[NSString stringWithUTF8String:title.c_str()]];
         [win setAcceptsMouseMovedEvents:YES];
-
-        PolyppWindowDelegate* delegate = [[PolyppWindowDelegate alloc] init];
         [win setDelegate:delegate];
 
         PolyppShowcaseView* view = [[PolyppShowcaseView alloc] initWithFrame:frame];
+        [view setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
         view->_cb = &cb;
         view->_fbW = width;
         view->_fbH = height;
         view->_colorSpace = CGColorSpaceCreateDeviceRGB();
         [win setContentView:view];
+        [win center];
         [win makeFirstResponder:view];
         [win makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
@@ -203,6 +239,11 @@ int run_cocoa_window(int width, int height, const std::string& title, CocoaHostC
         [NSApp run];
 
         [timer invalidate];
+        [win close];
+        [quitItem release];
+        [appMenu release];
+        [appMenuItem release];
+        [mainMenu release];
         [view release];
         [delegate release];
         [win release];

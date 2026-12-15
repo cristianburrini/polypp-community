@@ -1147,8 +1147,16 @@ int run_gui_x11(const ShowcaseConfig& init_cfg) {
             save_png_req = false;
             char name[128];
             std::snprintf(name, sizeof(name), "polypp_showcase_%03d.png", ++shot_idx);
-            write_png_rgb(name, init_cfg.width, init_cfg.height, fb.data());
-            std::printf("Saved screenshot: %s\n", name);
+            std::string save_path = name;
+            if (const char* home = std::getenv("HOME")) {
+                const std::filesystem::path desktop = std::filesystem::path(home) / "Desktop";
+                std::error_code ec;
+                if (std::filesystem::is_directory(desktop, ec)) {
+                    save_path = (desktop / name).string();
+                }
+            }
+            write_png_rgb(save_path, init_cfg.width, init_cfg.height, fb.data());
+            std::printf("Saved screenshot: %s\n", save_path.c_str());
         }
 
         next_present += kUiPeriod;
@@ -1203,8 +1211,16 @@ int run_gui_cocoa(const ShowcaseConfig& init_cfg) {
             save_png_req = false;
             char name[128];
             std::snprintf(name, sizeof(name), "polypp_showcase_%03d.png", ++shot_idx);
-            write_png_rgb(name, init_cfg.width, init_cfg.height, fb.data());
-            std::printf("Saved screenshot: %s\n", name);
+            std::string save_path = name;
+            if (const char* home = std::getenv("HOME")) {
+                const std::filesystem::path desktop = std::filesystem::path(home) / "Desktop";
+                std::error_code ec;
+                if (std::filesystem::is_directory(desktop, ec)) {
+                    save_path = (desktop / name).string();
+                }
+            }
+            write_png_rgb(save_path, init_cfg.width, init_cfg.height, fb.data());
+            std::printf("Saved screenshot: %s\n", save_path.c_str());
         }
         return true;
     };
