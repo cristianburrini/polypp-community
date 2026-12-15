@@ -26,6 +26,9 @@
 #include <sched.h>
 #include <time.h>
 #elif defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/thread_policy.h>
+#include <pthread.h>
 #include <time.h>
 #endif
 
@@ -77,6 +80,16 @@ inline bool pin_current_thread_to_core(int core_id) {
     CPU_ZERO(&set);
     CPU_SET(core_id, &set);
     return pthread_setaffinity_np(pthread_self(), sizeof(set), &set) == 0;
+#elif defined(__APPLE__)
+    // Request a distinct Mach scheduler affinity tag per core_id so macOS places UI, Left,
+    // and Right solver threads onto separate physical cores / L2 clusters.
+    thread_affinity_policy_data_t policy = {core_id + 1};
+    const kern_return_t kr = thread_policy_set(
+        pthread_mach_thread_np(pthread_self()),
+        THREAD_AFFINITY_POLICY,
+        reinterpret_cast<thread_policy_t>(&policy),
+        THREAD_AFFINITY_POLICY_COUNT);
+    return kr == KERN_SUCCESS;
 #else
     (void)core_id;
     return false;

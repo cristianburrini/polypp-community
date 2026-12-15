@@ -2,7 +2,7 @@
 
 A zero-bloat, native cross-platform C++17 interactive split-screen ray tracer (`D = 4` quartic tori & `D = 6` sextic algebraic surfaces) that demonstrates **both** `polypp`'s real-time throughput advantage and its numerical precision advantage side-by-side against [Cem Yuksel's `cyPolynomial.h`](https://github.com/cemyuksel/cyCodeBase) and Classic Ferrari FP32.
 
-> **Zero-Source Guarantee & Native Zero-Dependency UI:** Builds strictly against the public C11 Binary SDK (`polypp/polypp_capi.h`, optional `polypp/polypp_cuda.h`) and optional MIT-licensed `cyPolynomial.h`. Uses native **Win32 (`user32`/`gdi32`)** on Windows and native **X11 (`libX11`)** on Linux/WSLg with a built-in 5×7 HUD bitmap font and lossless PNG writer — no GLFW, SDL, OpenGL, or Qt required.
+> **Zero-Source Guarantee & Native Zero-Dependency UI:** Builds strictly against the public C11 Binary SDK (`polypp/polypp_capi.h`, optional `polypp/polypp_cuda.h`) and optional MIT-licensed `cyPolynomial.h`. Uses native **Win32 (`user32`/`gdi32`)** on Windows, native **Cocoa (`AppKit`)** on macOS, and native **X11 (`libX11`)** on Linux/WSLg with a built-in 5×7 HUD bitmap font and lossless PNG writer — no GLFW, SDL, OpenGL, or Qt required.
 
 ---
 
@@ -86,18 +86,34 @@ A zero-bloat, native cross-platform C++17 interactive split-screen ray tracer (`
 - *(Optional, recommended for head-to-head comparison)* Cem Yuksel's single-header `cyPolynomial.h` (MIT) in `<YUKSEL_DIR>`.
 - *(Optional, Linux/WSL2)* `libpolypp_cuda.so` + `polypp/polypp_cuda.h` for live NVIDIA GPU acceleration.
 
-### Windows (Native Win32 GUI — Visual Studio / MSVC)
+### Windows (Native Win32 GUI + Optional Native CUDA — Visual Studio / MSVC)
 ```powershell
 cmake -S demos/raytrace_showcase -B build_showcase_win `
   -DPOLYPP_SDK_PREFIX=C:/path/to/polypp-sdk-win64 `
-  -DYUKSEL_INCLUDE_DIR=C:/path/to/cyCodeBase
+  -DSHOWCASE_ENABLE_CUDA=ON `
+  -DYUKSEL_INCLUDE_DIR=C:/path/to/cyCodeBase `
+  -DEIGEN3_INCLUDE_DIR=C:/path/to/eigen3
 cmake --build build_showcase_win --config Release
 
 # Run automated headless verification test:
 ctest --test-dir build_showcase_win -C Release --output-on-failure
 
-# Launch interactive native Win32 window:
+# Launch interactive native 60 Hz Win32 window:
 .\build_showcase_win\Release\polypp_raytrace_showcase.exe
+```
+
+### macOS (Native Cocoa / AppKit GUI — Apple Silicon & Intel)
+```bash
+cmake -S demos/raytrace_showcase -B build_showcase_macos -DCMAKE_BUILD_TYPE=Release \
+  -DPOLYPP_SDK_PREFIX=/path/to/polypp-sdk-macos-arm64 \
+  -DYUKSEL_INCLUDE_DIR=/path/to/cyCodeBase
+cmake --build build_showcase_macos -j
+
+# Run automated headless verification test:
+ctest --test-dir build_showcase_macos --output-on-failure
+
+# Launch interactive native 60 Hz Cocoa window:
+./build_showcase_macos/polypp_raytrace_showcase
 ```
 
 ### Linux & Windows WSL2/WSLg (Native X11 GUI + Optional CUDA)

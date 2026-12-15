@@ -41,6 +41,8 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
+#elif defined(SHOWCASE_GUI_COCOA)
+#include "gui_cocoa.h"
 #endif
 
 namespace {
@@ -1166,6 +1168,144 @@ int run_gui_x11(const ShowcaseConfig& init_cfg) {
     XCloseDisplay(dpy);
     return 0;
 }
+
+#elif defined(SHOWCASE_GUI_COCOA)
+
+int run_gui_cocoa(const ShowcaseConfig& init_cfg) {
+    DualPinnedShowcaseEngine engine(init_cfg);
+    pin_current_thread_to_core(engine.core_plan().ui_core);
+    engine.start();
+
+    char title[256];
+    std::snprintf(title, sizeof(title),
+                  "polypp Ray-Tracing Showcase | Pinned Cores: UI=#%d  Left=#%d  Right=#%d (%dx%d)",
+                  engine.core_plan().ui_core, engine.core_plan().left_core,
+                  engine.core_plan().right_core, init_cfg.width, init_cfg.height);
+
+    bool running = true;
+    bool drag_split = false;
+    bool drag_orbit = false;
+    bool reset_auto_ema = false;
+    bool save_png_req = false;
+    int last_mx = 0, last_my = 0;
+    int shot_idx = 0;
+    UiInteractionState ui{};
+    SolverFrameMetrics ml{}, mr{};
+
+    CocoaHostCallbacks cb;
+    cb.on_frame = [&](std::vector<std::uint32_t>& fb) -> bool {
+        if (!running) return false;
+        engine.tick_ui(reset_auto_ema);
+        reset_auto_ema = false;
+        if (ui.save_flash_frames > 0) --ui.save_flash_frames;
+        engine.composite_frame(fb, ml, mr, &ui);
+        if (save_png_req) {
+            save_png_req = false;
+            char name[128];
+            std::snprintf(name, sizeof(name), "polypp_showcase_%03d.png", ++shot_idx);
+            write_png_rgb(name, init_cfg.width, init_cfg.height, fb.data());
+            std::printf("Saved screenshot: %s\n", name);
+        }
+        return true;
+    };
+    cb.on_mouse_down = [&](int button, int mx, int my) {
+        ui.mouse_x = mx;
+        ui.mouse_y = my;
+        if (button == 0) {
+            if (!handle_ui_panel_mousedown(
+                    engine, ui, init_cfg.width, init_cfg.height, mx, my,
+                    save_png_req, reset_auto_ema)) {
+                drag_split = true;
+                engine.mutate_config([&](ShowcaseConfig& c) {
+                    c.split_mode = true;
+                    c.split_frac = std::max(0.02, std::min(0.98, static_cast<double>(mx) / init_cfg.width));
+                });
+            }
+        } else if (button == 1 && my < init_cfg.height - kSettingsPanelHeight) {
+            drag_orbit = true;
+            last_mx = mx;
+            last_my = my;
+        }
+    };
+    cb.on_mouse_drag = [&](int button, int mx, int my) {
+        ui.mouse_x = mx;
+        ui.mouse_y = my;
+        if (button == 0) {
+            if (ui.active_drag != UiControlId::NONE) {
+                const UiPanelLayout L = UiPanelLayout::compute(init_cfg.width, init_cfg.height);
+                apply_ui_slider(engine, L, ui.active_drag, mx, reset_auto_ema);
+            } else if (drag_split) {
+                engine.mutate_config([&](ShowcaseConfig& c) {
+                    c.split_frac = std::max(0.02, std::min(0.98, static_cast<double>(mx) / init_cfg.width));
+                });
+            }
+        } else if (button == 1 && drag_orbit) {
+            const double dyaw = static_cast<double>(mx - last_mx) * 0.006;
+            const double dpitch = static_cast<double>(my - last_my) * 0.006;
+            last_mx = mx;
+            last_my = my;
+            engine.mutate_config([&](ShowcaseConfig& c) { c.cam_yaw += dyaw; c.cam_pitch += dpitch; });
+        }
+    };
+    cb.on_mouse_up = [&](int button) {
+        if (button == 0) {
+            drag_split = false;
+            ui.active_drag = UiControlId::NONE;
+        } else if (button == 1) {
+            drag_orbit = false;
+        }
+    };
+    cb.on_mouse_move = [&](int mx, int my) {
+        ui.mouse_x = mx;
+        ui.mouse_y = my;
+        if (init_cfg.width >= 1040) {
+            const UiPanelLayout L = UiPanelLayout::compute(init_cfg.width, init_cfg.height);
+            ui.hover = L.hit_test(mx, my);
+        }
+    };
+    cb.on_key_down = [&](char ch, CocoaSpecialKey sp) {
+        if (sp == CocoaSpecialKey::ESCAPE || ch == 'Q') { running = false; return; }
+        if (sp == CocoaSpecialKey::TAB) {
+            engine.mutate_config([](ShowcaseConfig& c) {
+                if (c.split_mode) { c.split_mode = false; c.fullscreen_right = true; }
+                else if (c.fullscreen_right) { c.fullscreen_right = false; }
+                else { c.split_mode = true; }
+            });
+            return;
+        }
+        if (sp == CocoaSpecialKey::SPACE || ch == 'P') { engine.mutate_config([](ShowcaseConfig& c) { c.paused = !c.paused; }); return; }
+        if (sp == CocoaSpecialKey::UP) { engine.mutate_config([](ShowcaseConfig& c) { c.pace_mode = PaceMode::FIXED_FPS; c.manual_target_fps = step_target_fps(c.target_fps, +1); c.target_fps = c.manual_target_fps; }); return; }
+        if (sp == CocoaSpecialKey::DOWN) { engine.mutate_config([](ShowcaseConfig& c) { c.pace_mode = PaceMode::FIXED_FPS; c.manual_target_fps = step_target_fps(c.target_fps, -1); c.target_fps = c.manual_target_fps; }); return; }
+        switch (ch) {
+            case '1': engine.mutate_config([](ShowcaseConfig& c) { c.preset = ScenePreset::SPEED_GALLERY; c.diff_microscope = false; c.cam_yaw = c.cam_pitch = 0.0; }); reset_auto_ema = true; break;
+            case '2': engine.mutate_config([](ShowcaseConfig& c) { c.preset = ScenePreset::GRAZING_RIM; c.diff_microscope = true; c.cam_yaw = c.cam_pitch = 0.0; }); reset_auto_ema = true; break;
+            case '3': engine.mutate_config([](ShowcaseConfig& c) { c.preset = ScenePreset::DEEP_SPACE_CAD; c.diff_microscope = true; c.cam_yaw = c.cam_pitch = 0.0; }); reset_auto_ema = true; break;
+            case '4': engine.mutate_config([](ShowcaseConfig& c) { c.preset = ScenePreset::SEXTIC_STAR; c.diff_microscope = false; c.cam_yaw = c.cam_pitch = 0.0; }); reset_auto_ema = true; break;
+            case '5': engine.mutate_config([](ShowcaseConfig& c) { c.preset = ScenePreset::SEXTIC_HEART; c.diff_microscope = false; c.cam_yaw = c.cam_pitch = 0.0; }); reset_auto_ema = true; break;
+            case 'L': engine.mutate_config([](ShowcaseConfig& c) { c.left_solver = next_available_solver(c.left_solver); }); reset_auto_ema = true; break;
+            case 'R': engine.mutate_config([](ShowcaseConfig& c) { c.right_solver = next_available_solver(c.right_solver); }); reset_auto_ema = true; break;
+            case 'F': engine.mutate_config([](ShowcaseConfig& c) {
+                if (c.pace_mode == PaceMode::AUTO_80_PCT) { c.pace_mode = PaceMode::FIXED_FPS; c.manual_target_fps = step_target_fps(c.target_fps, 0); c.target_fps = c.manual_target_fps; }
+                else if (c.pace_mode == PaceMode::FIXED_FPS) c.pace_mode = PaceMode::UNCAPPED;
+                else c.pace_mode = PaceMode::AUTO_80_PCT;
+            }); reset_auto_ema = true; break;
+            case 'U': engine.mutate_config([](ShowcaseConfig& c) { c.pace_mode = (c.pace_mode == PaceMode::UNCAPPED) ? PaceMode::AUTO_80_PCT : PaceMode::UNCAPPED; }); reset_auto_ema = true; break;
+            case 'M': engine.mutate_config([](ShowcaseConfig& c) { c.diff_microscope = !c.diff_microscope; }); reset_auto_ema = true; break;
+            case 'H': engine.mutate_config([](ShowcaseConfig& c) { c.stage_heatmap = !c.stage_heatmap; }); break;
+            case 'B': engine.mutate_config([](ShowcaseConfig& c) { c.optics_mode = (c.optics_mode + 1) % 3; c.enable_reflections = (c.optics_mode > 0); }); reset_auto_ema = true; break;
+            case 'G': engine.mutate_config([](ShowcaseConfig& c) { c.enable_glass = !c.enable_glass; }); reset_auto_ema = true; break;
+            case 'V': engine.mutate_config([](ShowcaseConfig& c) { c.render_scale = (c.render_scale + 1) % 3; }); reset_auto_ema = true; break;
+            case '+': case '=': engine.mutate_config([](ShowcaseConfig& c) { c.workload_mult = std::min(8, c.workload_mult + 1); }); reset_auto_ema = true; break;
+            case '-': engine.mutate_config([](ShowcaseConfig& c) { c.workload_mult = std::max(1, c.workload_mult - 1); }); reset_auto_ema = true; break;
+            case 'S': save_png_req = true; ui.save_flash_frames = 24; break;
+            default: break;
+        }
+    };
+
+    const int rc = run_cocoa_window(init_cfg.width, init_cfg.height, title, std::move(cb));
+    engine.stop();
+    return rc;
+}
 #endif
 
 SolverKind parse_solver_arg(const std::string& s, SolverKind fallback) {
@@ -1228,6 +1368,8 @@ int main(int argc, char** argv) {
     return run_gui_win32(cfg);
 #elif defined(SHOWCASE_GUI_X11)
     return run_gui_x11(cfg);
+#elif defined(SHOWCASE_GUI_COCOA)
+    return run_gui_cocoa(cfg);
 #else
     std::printf("No GUI backend compiled; falling back to --headless.\n");
     return run_headless(cfg, out_dir, verify);
