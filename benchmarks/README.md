@@ -96,7 +96,7 @@ Because the NAG Library is proprietary commercial software, live NAG timings are
 You can also evaluate released `polypp` wheels against vectorized `np.linalg.eigvals` (and your own custom solver adapters) on the federated, mathematically certified 256-bit MPSolve oracle & soak shards (`datasets-v6`, `.pbench.gz`) published in [`cristianburrini/polybench`](https://github.com/cristianburrini/polybench):
 
 ```bash
-pip install polypp git+https://github.com/cristianburrini/polybench.git@v1.9.0
+pip install polypp git+https://github.com/cristianburrini/polybench.git@v1.9.1
 
 # Run targeted streaming Pareto evaluation across TOMS Table 1-26, Near-Biquadratic, and Samples B/F
 python3 benchmarks/polybench_compare.py \
