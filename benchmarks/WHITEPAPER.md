@@ -25,7 +25,7 @@ Existing polynomial solvers generally fall into two categories:
 1. **Fixed-precision solvers** (such as Eigen, GSL, NumPy, and Yuksel `cyPolynomial`) compute roots using standard 32-bit or 64-bit hardware floating-point arithmetic. They are fast on well-behaved inputs, but they do not verify their output and can silently lose accuracy on clustered or sensitive roots.
 2. **Certified variable-precision solvers** (such as MPSolve) dynamically increase arithmetic precision until every root is enclosed in a mathematically guaranteed error bound (an *inclusion disk*). They remain accurate on extremely sensitive polynomials, but they are orders of magnitude slower on large batches.
 
-`polypp` provides **both modes in one library**: a fast fixed-precision batch mode for well-behaved inputs, and an adaptive certified mode that starts in 64-bit floating-point arithmetic and automatically upgrades only the difficult polynomials in a batch to 106-bit extended precision (*double-double* arithmetic).
+`polypp` provides **both modes in one library**: a fast fixed-precision batch mode for well-behaved inputs, and an adaptive certified mode that starts in 64-bit floating-point arithmetic and automatically upgrades only the difficult polynomials in a batch to extended internal precision.
 
 ### Evaluation Criteria
 
@@ -189,7 +189,7 @@ On the classic difficult test cases below, **every fixed 64-bit solver** (`polyp
 | Shifted triple cluster $((z-10)^3 - 10^{-12})(z+2)(z-1)$ | $7.39 \times 10^{-7}$ | $3.26 \times 10^{-6}$ | $4.33 \times 10^{-7}$ | $1.75 \times 10^{-5}$ |
 | Exact multiplicity-4 root $(z-2)^4 (z+3) (z^2+1)$ | $9.25 \times 10^{-5}$ | $1.85 \times 10^{-4}$ | $1.50 \times 10^{-4}$ | $4.08 \times 10^{-4}$ |
 
-*Note:* On well-conditioned degree-4 stress cases (near-biquadratic quartics, ACM TOMS Case 25, and roots spanning $10^{-3}$ to $10^6$), all four fixed-precision solvers stay near $10^{-16}$ forward error, with `polypp` fast mode achieving $6.9 \times 10^{-18}$ to $1.4 \times 10^{-16}$.
+*Note:* On well-conditioned degree-4 stress cases (near-biquadratic quartics, a canonical ACM TOMS Algorithm 1010 quartic benchmark, and roots spanning $10^{-3}$ to $10^6$), all four fixed-precision solvers stay near $10^{-16}$ forward error, with `polypp` fast mode achieving $6.9 \times 10^{-18}$ to $1.4 \times 10^{-16}$.
 
 ![Accuracy Stress Suite Heatmap](results/figures/fig06_accuracy_stress_heatmap.png)
 *Figure 6: $\log_{10}$ forward root error across all 10 stress polynomials. Fixed 64-bit solvers lose accuracy on rows 4–10, while certified solvers recover full precision.*
@@ -201,15 +201,15 @@ When certified accuracy is required, **both `polypp` certified mode and MPSolve 
 | Stress Polynomial | `polypp` Certified Time (1 thread) | MPSolve 3.2 Time (1 thread) | Speedup (`polypp` vs. MPSolve) | `polypp` Certified Fwd Err | Notes on Precision Ceiling |
 |---|---:|---:|---:|---:|---|
 | Near-biquadratic quartic ($D=4$) | **1.1 µs** | 1,874 µs | **1,630×** | $1.37 \times 10^{-16}$ | Certified in 64-bit; no escalation needed |
-| Wilkinson $W_{10}$ | **417 µs** | 4,593 µs | **11.0×** | $7.70 \times 10^{-13}$ | Escalated to 106-bit extended precision |
-| Wilkinson $W_{15}$ | **952 µs** | 7,263 µs | **7.6×** | $7.40 \times 10^{-13}$ | Escalated to 106-bit extended precision |
-| Wilkinson $W_{20}$ | **1,775 µs** | 8,205 µs | **4.6×** | $2.22 \times 10^{-16}$ | Escalated to 106-bit extended precision |
-| Mignotte $z^{10} - (100z - 1)^2$ | **483 µs** | 5,251 µs | **10.9×** | $1.98 \times 10^{-16}$ | Escalated to 106-bit extended precision |
-| Shifted triple cluster ($D=5$) | **134 µs** | 3,855 µs | **28.8×** | $1.11 \times 10^{-16}$ | Escalated to 106-bit extended precision |
-| Harmonic roots $\{1/k : k=1\dots 12\}$ | **660 µs** | 5,061 µs | **7.7×** | $1.37 \times 10^{-13}$ | Escalated to 106-bit extended precision |
+| Wilkinson $W_{10}$ | **417 µs** | 4,593 µs | **11.0×** | $7.70 \times 10^{-13}$ | Escalated to extended internal precision |
+| Wilkinson $W_{15}$ | **952 µs** | 7,263 µs | **7.6×** | $7.40 \times 10^{-13}$ | Escalated to extended internal precision |
+| Wilkinson $W_{20}$ | **1,775 µs** | 8,205 µs | **4.6×** | $2.22 \times 10^{-16}$ | Escalated to extended internal precision |
+| Mignotte $z^{10} - (100z - 1)^2$ | **483 µs** | 5,251 µs | **10.9×** | $1.98 \times 10^{-16}$ | Escalated to extended internal precision |
+| Shifted triple cluster ($D=5$) | **134 µs** | 3,855 µs | **28.8×** | $1.11 \times 10^{-16}$ | Escalated to extended internal precision |
+| Harmonic roots $\{1/k : k=1\dots 12\}$ | **660 µs** | 5,061 µs | **7.7×** | $1.37 \times 10^{-13}$ | Escalated to extended internal precision |
 | Exact multiplicity-4 root ($D=7$) | **2,231 µs** | 8,638 µs | **3.9×** | $2.27 \times 10^{-16}$ | Reports cluster of multiplicity 4 (radius $2.4 \times 10^{-7}$); MPSolve isolates to arbitrary precision |
 
-**Precision ceiling trade-off:** `polypp`'s C and Python binary library caps automatic escalation at **106-bit extended precision** so it requires no external arbitrary-precision libraries (such as GNU Multiple Precision, GMP, or MPFR). This is sufficient to certify roots to full 64-bit precision whenever the condition number is below $\sim 10^{16}$. If a workload needs **arbitrary precision beyond 106 bits** (for example, 50+ output digits or extreme 25-fold clusters with exact rational coefficients), MPSolve—or `polypp`'s separate arbitrary-precision C++ interface—is required.
+**Precision ceiling trade-off:** `polypp`'s C and Python binary library caps automatic escalation at **extended internal precision** so it requires no external arbitrary-precision libraries (such as GNU Multiple Precision, GMP, or MPFR). This is sufficient to certify roots to full 64-bit precision whenever the condition number is below $\sim 10^{16}$. If a workload needs **arbitrary precision beyond built-in extended precision** (for example, 50+ output digits or extreme 25-fold clusters with exact rational coefficients), MPSolve—or `polypp`'s separate arbitrary-precision C++ interface—is required.
 
 ![Certified Inclusion Disks on Clustered Roots](results/figures/fig08_certified_disks_visual.png)
 *Figure 7: Complex-plane zoom on Mignotte $z^{10} - (100z - 1)^2$ (left) and the shifted triple cluster at $z = 10$ (right), comparing `np.roots` (red crosses), `polypp` certified mode (teal dots), and exact reference roots (`+`).*
@@ -226,7 +226,7 @@ In real applications, most polynomials in a batch are well-conditioned and only 
 | NumPy batched `eigvals` | 244.26 ms | 24.43 µs | $4.06 \times 10^{-7}$ | No |
 | MPSolve 3.2 (1 thread, 53-bit exact) | 36,280 ms | 3,628 µs | $1.78 \times 10^{-16}$ | Yes (100% certified) |
 
-Because `polypp` certified mode escalates only the 100 sensitive polynomials to 106-bit precision while solving the other 9,900 in fast 64-bit mode, it finishes **1.59× faster than uncertified multithreaded Eigen** and **1,047× faster than MPSolve** while certifying every root in the batch.
+Because `polypp` certified mode escalates only the 100 sensitive polynomials to extended internal precision while solving the other 9,900 in fast 64-bit mode, it finishes **1.59× faster than uncertified multithreaded Eigen** and **1,047× faster than MPSolve** while certifying every root in the batch.
 
 ![Mixed-Batch Selective Escalation](results/figures/fig07_mixed_batch_pareto.png)
 *Figure 8: Throughput vs. worst-case error on the 1% hard subset (left) and total batch time for 10,000 degree-15 polynomials (right).*
@@ -276,7 +276,7 @@ Every library below is evaluated against the exact four criteria defined in Sect
 | Criterion | `polypp` (C11 / CUDA / Python) | Eigen 3.4 / GSL 2.8 | NumPy | MPSolve 3.2 | Yuksel `cyPolynomial` | NAG Library |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **1. Execution speed** | Vectorized CPU batches (AVX2, NEON), multithreaded, optional CUDA GPU (`D <= 16` real intervals), $O(D^2)$ high-degree | Single-polynomial CPU (caller can wrap threads), $O(D^3)$ companion matrix | Batched $O(D^3)$ `eigvals` or Python loop `np.roots` | Single-polynomial arbitrary precision; orders of magnitude slower on batches | Fast single-polynomial CPU for bounded real intervals | Single-polynomial CPU |
-| **2. Accuracy & error guarantees** | Fast fixed precision (32/64-bit) **plus** certified mode with guaranteed error disks, cluster multiplicities, per-root condition number $\kappa_i$ & backward error $\eta_i$ (up to 106-bit) | Fixed 64-bit only; no error bounds; silent failure on clusters / $D \ge 64$ (Eigen) | Fixed 64-bit only; no error bounds; silent failure on clusters | Guaranteed error disks with **unlimited** arbitrary precision | Fixed 32/64-bit only; no error bounds | Fixed 64-bit with heuristic per-root $\kappa_i$ and $\eta_i$; no multiprecision escalation |
+| **2. Accuracy & error guarantees** | Fast fixed precision (32/64-bit) **plus** certified mode with guaranteed error disks, cluster multiplicities, per-root condition number $\kappa_i$ & backward error $\eta_i$ (with extended internal precision) | Fixed 64-bit only; no error bounds; silent failure on clusters / $D \ge 64$ (Eigen) | Fixed 64-bit only; no error bounds; silent failure on clusters | Guaranteed error disks with **unlimited** arbitrary precision | Fixed 32/64-bit only; no error bounds | Fixed 64-bit with heuristic per-root $\kappa_i$ and $\eta_i$; no multiprecision escalation |
 | **3. Workload support** | Real & complex coefficients, real-only, bounded `[t_min, t_max]` intervals, real & complex warm-start continuation; monomial basis | Real & complex (Eigen); real-only (GSL); cold start only; monomial basis | Real & complex; cold start only; monomial & orthogonal bases (`np.polynomial`) | Real & complex (including exact rational inputs); cold start only | Real coefficients on bounded intervals only; cold start only | Real & complex; cold start only; monomial basis |
 | **4. Integration & licensing** | C11 shared library + zero-copy Python/NumPy wheels (Linux, macOS, Windows); zero runtime deps beyond optional OpenMP/CUDA; Dual license (free non-commercial / commercial SDK) | C++ header-only (Eigen, MPL-2.0) or C library (GSL, GPL-3.0) | Native Python (BSD-3-Clause) | C library requiring GMP/MPFR (GPL-3.0 / LGPL) | Single C++ header (MIT) | Paid enterprise license; C/Fortran/Python wrappers |
 
@@ -287,13 +287,13 @@ Every library below is evaluated against the exact four criteria defined in Sect
 
 **Where `polypp` is strongest:**
 - **Large batches of low-to-medium degree polynomials ($D = 2 \dots 64$):** Vectorized CPU execution and multithreading outperform Eigen, GSL, and NumPy by 5× to >100×.
-- **Mixed batches needing reliability without MPSolve latency:** Selective per-polynomial escalation to 106-bit extended precision certifies 100% of roots while staying faster than uncertified multithreaded Eigen on 99%/1% mixed batches.
+- **Mixed batches needing reliability without MPSolve latency:** Selective per-polynomial escalation to extended internal precision certifies 100% of roots while staying faster than uncertified multithreaded Eigen on 99%/1% mixed batches.
 - **Sequential frame-by-frame or control-loop solving ($D \ge 6$):** Caller-owned warm-start continuation adds a further 1.2×–2.37× speedup when coefficients change slowly between steps.
 - **Real-time bounded-interval ray-tracing ($D = 4, 6$):** Beats 32-bit Yuksel on the same CPU while running in full 64-bit precision with zero geometry holes, and scales past 1 billion rays/s on CUDA GPUs.
 
 **Current limitations (when another library may be a better fit):**
-- **Precision beyond 106 bits in C or Python:** The prebuilt C11 and Python binary library stops at 106-bit extended precision. For arbitrary precision (e.g., 50+ decimal digits, exact rational coefficients with high-multiplicity clusters), use **MPSolve** (or a dedicated arbitrary-precision C++ build).
-- **Non-monomial input bases:** `polypp` currently accepts coefficients only in the monomial basis ($c_0 + c_1 x + \dots + c_D x^D$). If your coefficients start in Chebyshev or Bernstein form at high degree, converting to monomial form can lose precision; `numpy.polynomial` or a native-basis solver is safer until direct basis APIs are added.
+- **Arbitrary precision in C or Python:** The prebuilt C11 and Python binary library uses fixed-width extended internal precision rather than arbitrary-precision arithmetic. For arbitrary precision (e.g., 50+ decimal digits, exact rational coefficients with high-multiplicity clusters), use **MPSolve** (or a dedicated arbitrary-precision C++ build).
+- **Non-monomial input bases:** `polypp` currently accepts coefficients only in the monomial basis ($c_0 + c_1 x + \dots + c_D x^D$). If your coefficients start in Chebyshev or Bézier form at high degree, converting to monomial form can lose precision; `numpy.polynomial` or a native-basis solver is safer until direct basis APIs are added.
 - **General-purpose GPU workloads:** The current CUDA library targets real-interval graphics workloads ($D \le 16$). Complex-coefficient and certified GPU batch solvers are not yet available, nor are Metal or SYCL backends.
 - **Permissive open-source licensing for commercial products:** `polypp` uses a commercial SDK license for commercial deployment (with free non-commercial use and evaluation). Projects strictly requiring MIT/BSD/MPL licensing should evaluate Eigen, NumPy, or Yuksel `cyPolynomial`.
 
