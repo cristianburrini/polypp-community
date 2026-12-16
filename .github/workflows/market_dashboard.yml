@@ -18,6 +18,11 @@ on:
         required: false
         default: "256"
         type: string
+      run_soak:
+        description: "Also run Option B large-N streaming soak (certified 100k-200k .pbench.gz shards)"
+        required: false
+        default: false
+        type: boolean
   release:
     types: [published]
 
@@ -37,11 +42,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checkout pinned polybench MIT framework (v1.4.1)
+      - name: Checkout pinned polybench MIT framework (v1.9.0)
         uses: actions/checkout@v4
         with:
           repository: cristianburrini/polybench
-          ref: v1.4.1
+          ref: v1.9.0
           path: _polybench
 
       - name: Install C++ competitor libraries (Eigen3, GSL, MPSolve, GMP) and Python baselines (NumPy, SciPy)
@@ -70,11 +75,21 @@ jobs:
           tar -xzf _sdk_dl/*linux-x86_64-omp*.tar.gz -C _sdk --strip-components=1
           /tmp/benchvenv/bin/pip install _sdk_dl/*.whl
 
-      - name: Fetch and SHA-256 verify polybench datasets-v5 (51 shards)
+      - name: Verify O(1) manifest certifications & fetch polybench datasets-v6 (51 public shards, .pbench.gz)
         run: |
+          /tmp/benchvenv/bin/python -m polybench.cli certify \
+            --verify-manifest _polybench/manifests/public_manifest.json \
+            --verify-manifest _polybench/manifests/soak_manifest.json
           /tmp/benchvenv/bin/python -m polybench.cli fetch \
             --manifest _polybench/manifests/public_manifest.json \
+            --exclude-tag tier_c --verify-cert \
             --cache-dir /tmp/polybench_cache
+          if [ "${{ inputs.run_soak }}" = "true" ]; then
+            /tmp/benchvenv/bin/python -m polybench.cli fetch \
+              --manifest _polybench/manifests/soak_manifest.json \
+              --verify-cert \
+              --cache-dir /tmp/polybench_cache
+          fi
 
       - name: Fetch pinned Yuksel cyPolynomial headers (MIT, cemyuksel/cyCodeBase)
         run: |
@@ -97,8 +112,17 @@ jobs:
           ./build_market/polybench_market_cpp \
             --manifest _polybench/manifests/public_manifest.json \
             --cache-dir /tmp/polybench_cache \
+            --exclude-tag tier_c \
             --mode "$MODE" --per-dataset "$PER_DS" --repeats 3 \
             --report-json /tmp/market_cpp.json
+          if [ "${{ inputs.run_soak }}" = "true" ]; then
+            ./build_market/polybench_market_cpp \
+              --manifest _polybench/manifests/soak_manifest.json \
+              --cache-dir /tmp/polybench_cache \
+              --no-mpsolve \
+              --mode full --repeats 2 \
+              --report-json /tmp/market_soak_cpp.json
+          fi
 
       - name: Run Python polybench Market Comparison (polypp wheel vs NumPy, SciPy, Ferrari)
         run: |
@@ -108,6 +132,7 @@ jobs:
           /tmp/benchvenv/bin/python benchmarks/polybench_compare.py \
             --manifest _polybench/manifests/public_manifest.json \
             --cache-dir /tmp/polybench_cache \
+            --exclude-tag tier_c \
             --mode "$MODE" --per-dataset "$PER_DS" --repeats 3 \
             --all-competitors \
             --report-json /tmp/market_py.json
@@ -118,9 +143,12 @@ jobs:
           CPU_CORES=$(lscpu | awk -F: '/^Core\(s\) per socket:/ {gsub(/ /,"",$2); c=$2} /^Socket\(s\):/ {gsub(/ /,"",$2); s=$2} END {print (c && s) ? c*s : 0}')
           CPU_THREADS=$(nproc || echo 0)
           HW_TIER="${{ inputs.hw_tier || 'provisional-market-hw' }}"
+          SOAK_ARG=""
+          [ -f /tmp/market_soak_cpp.json ] && SOAK_ARG="--report /tmp/market_soak_cpp.json"
           /tmp/benchvenv/bin/python -m polybench.cli dashboard ingest \
             --report /tmp/market_cpp.json \
             --report /tmp/market_py.json \
+            $SOAK_ARG \
             --history /tmp/market_history.jsonl \
             --platform linux-x86_64 \
             --compiler "g++ $(g++ -dumpversion) + Python 3.12" \

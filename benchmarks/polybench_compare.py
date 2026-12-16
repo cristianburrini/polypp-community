@@ -27,7 +27,7 @@ from adapters.python.polypp_py_adapter import PolyppBatchAdapter, PolyppRealOnly
 
 
 DEFAULT_MANIFEST_URL = (
-    "https://raw.githubusercontent.com/cristianburrini/polybench/v1.4.1/manifests/public_manifest.json"
+    "https://raw.githubusercontent.com/cristianburrini/polybench/v1.9.0/manifests/public_manifest.json"
 )
 
 
@@ -36,6 +36,8 @@ def main() -> int:
     ap.add_argument("--manifest", action="append", default=None, help="Path or URL to polybench manifest.json")
     ap.add_argument("--cache-dir", default=None, help="Local shard cache directory")
     ap.add_argument("--tag", action="append", dest="tags", help="Filter shards by tag")
+    ap.add_argument("--exclude-tag", action="append", dest="exclude_tags", help="Exclude shards carrying tag")
+    ap.add_argument("--recommended-for", default=None, help="Filter shards by recommended_for tier (e.g. pr_gate, soak)")
     ap.add_argument("--dataset", action="append", dest="ids", help="Filter shards by dataset id")
     ap.add_argument("--mode", choices=["full", "sample"], default="sample")
     ap.add_argument("--seed", type=lambda s: int(s, 0), default=0x20261214)
@@ -66,8 +68,13 @@ def main() -> int:
 
     manifests = args.manifest or [DEFAULT_MANIFEST_URL]
     store = pb.DatasetStore.from_manifests(manifests, cache_dir=args.cache_dir)
-    datasets = store.select(ids=args.ids, tags=args.tags)
-    if not datasets:
+    entries = store.query(
+        ids=args.ids,
+        tags=args.tags,
+        exclude_tags=args.exclude_tags,
+        recommended_for=args.recommended_for,
+    )
+    if not entries:
         print("No matching datasets found.", file=sys.stderr)
         return 2
 
@@ -100,9 +107,10 @@ def main() -> int:
             pb.PerformanceEvaluator(warmup=1, repeats=args.repeats, min_bench_ms=args.min_bench_ms),
         ]
     )
-    report = runner.compare(
+    report = runner.compare_streaming(
+        store,
+        entries,
         adapters=adapters,
-        datasets=datasets,
         mode=args.mode,
         seed=args.seed,
         per_dataset=args.per_dataset,
@@ -114,15 +122,16 @@ def main() -> int:
                 pb.PerformanceEvaluator(warmup=1, repeats=args.repeats, min_bench_ms=args.min_bench_ms),
             ]
         )
-        real_rep = real_runner.run_solver(
-            PolyppRealOnlyAdapter(omp=True),
-            datasets=datasets,
+        real_br = real_runner.compare_streaming(
+            store,
+            entries,
+            adapters=[PolyppRealOnlyAdapter(omp=True)],
             mode=args.mode,
             seed=args.seed,
             per_dataset=args.per_dataset,
             eval_mode=pb.EvalMode.REAL_ONLY,
         )
-        report.solvers.append(real_rep)
+        report.solvers.extend(real_br.solvers)
 
     if args.report_json:
         Path(args.report_json).parent.mkdir(parents=True, exist_ok=True)

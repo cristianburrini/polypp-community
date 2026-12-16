@@ -300,3 +300,29 @@ def test_polybench_community_adapters(tmp_path: Path) -> None:
         gate=pb.GatePolicy(max_bwd_err=1e-10, max_fwd_err=1e-10),
     )
     assert q_rep.all_passed
+
+    # Verify v1.9.0 gzip-compressed .pbench.gz + streaming compare_streaming path
+    if hasattr(runner, "compare_streaming"):
+        sdir = tmp_path / "gz_stream"
+        sdir.mkdir()
+        pb.write_pbench_file(
+            sdir / "q_gz.pbench.gz",
+            dataset_id="quartic_gz_smoke",
+            meta={"summary": "Gzip quartic smoke", "tags": ["smoke", "quartic"]},
+            coeffs_list=[[24.0, -50.0, 35.0, -10.0, 1.0]],
+            roots_dd_list=[
+                np.array([[1.0, 0.0, 0.0, 0.0], [2.0, 0.0, 0.0, 0.0], [3.0, 0.0, 0.0, 0.0], [4.0, 0.0, 0.0, 0.0]]),
+            ],
+        )
+        man = pb.build_manifest_from_dir(sdir, name="community-gz-test")
+        mpath = sdir / "manifest.json"
+        mpath.write_text(json.dumps(man, indent=2), encoding="utf-8")
+        store = pb.DatasetStore.from_manifests([mpath])
+        srep = runner.compare_streaming(
+            store,
+            store.query(),
+            [NumpyBatchedEigvalsAdapter(), FerrariNumpyAdapter()],
+            mode="full",
+            gate=pb.GatePolicy(max_bwd_err=1e-10, max_fwd_err=1e-10),
+        )
+        assert srep.all_passed

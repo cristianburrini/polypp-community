@@ -29,6 +29,8 @@ int main(int argc, char** argv) {
     std::string report_md;
     std::vector<std::string> filter_ids;
     std::vector<std::string> filter_tags;
+    std::vector<std::string> exclude_tags;
+    std::string recommended_for;
     bool include_mpsolve = true;
     bool include_omp = true;
     bool graphics_mode = false;
@@ -68,10 +70,13 @@ int main(int argc, char** argv) {
         else if (arg == "--report-md") report_md = need("--report-md");
         else if (arg == "--dataset") filter_ids.push_back(need("--dataset"));
         else if (arg == "--tag") filter_tags.push_back(need("--tag"));
+        else if (arg == "--exclude-tag") exclude_tags.push_back(need("--exclude-tag"));
+        else if (arg == "--recommended-for") recommended_for = need("--recommended-for");
         else if (arg == "--help" || arg == "-h") {
             std::cout << "Usage: polybench_market_cpp --manifest <path> --cache-dir <dir>\n"
                       << "       [--mode sample|full] [--seed 0x...] [--per-dataset 128] [--repeats 3]\n"
                       << "       [--no-mpsolve] [--no-omp] [--dataset <id>] [--tag <tag>]\n"
+                      << "       [--exclude-tag <tag>] [--recommended-for <tier>]\n"
                       << "       [--report-json <path>] [--report-md <path>]\n";
             return 0;
         } else {
@@ -90,12 +95,11 @@ int main(int argc, char** argv) {
     CatalogQuery q;
     q.ids = filter_ids;
     q.tags = filter_tags;
-    std::vector<LoadedDataset> datasets;
-    for (const auto& entry : store.query(q)) {
-        datasets.push_back(store.load_entry(entry));
-    }
-    if (datasets.empty()) {
-        std::cerr << "Error: no matching datasets loaded.\n";
+    q.exclude_tags = exclude_tags;
+    q.recommended_for = recommended_for;
+    auto entries = store.query(q);
+    if (entries.empty()) {
+        std::cerr << "Error: no matching datasets found.\n";
         return 2;
     }
 
@@ -136,8 +140,10 @@ int main(int argc, char** argv) {
                 fr_owned.push_back(std::make_unique<polypp_market::YukselFirstRootAdapter<double>>(true, 1e-12, "1e12"));
             }
 #endif
-            for (auto& a : fr_owned) {
-                SolverReport rep = fr_runner.run_solver(*a, datasets, gcfg);
+            std::vector<ISolverAdapter*> fr_ptrs;
+            for (auto& a : fr_owned) fr_ptrs.push_back(a.get());
+            BenchmarkReport fr_br = fr_runner.compare_streaming(store, entries, fr_ptrs, gcfg);
+            for (auto& rep : fr_br.solvers) {
                 for (auto& dm : rep.datasets) {
                     if (dm.skipped) continue;
                     auto fm = dm.scalars.find("false_miss_well_cond_count");
@@ -175,8 +181,10 @@ int main(int argc, char** argv) {
             iv_owned.push_back(std::make_unique<polypp_market::YukselIntervalAdapter<double>>(include_omp, cy::PolynomialDefaultError<double>(), "default"));
             iv_owned.push_back(std::make_unique<polypp_market::YukselIntervalAdapter<double>>(include_omp, 1e-12, "1e12"));
 #endif
-            for (auto& a : iv_owned) {
-                SolverReport rep = iv_runner.run_solver(*a, datasets, icfg);
+            std::vector<ISolverAdapter*> iv_ptrs;
+            for (auto& a : iv_owned) iv_ptrs.push_back(a.get());
+            BenchmarkReport iv_br = iv_runner.compare_streaming(store, entries, iv_ptrs, icfg);
+            for (auto& rep : iv_br.solvers) {
                 for (auto& dm : rep.datasets) {
                     if (dm.skipped) continue;
                     auto wc = dm.scalars.find("interval_nreal_well_cond_mismatches");
@@ -252,7 +260,7 @@ int main(int argc, char** argv) {
 #endif
 
     Runner runner;
-    BenchmarkReport br = runner.compare(adapters, datasets, cfg);
+    BenchmarkReport br = runner.compare_streaming(store, entries, adapters, cfg);
 
     // Apply uniform FP64 backward-error audit flag across all solvers for the Market Leaderboard
     for (auto& sr : br.solvers) {
@@ -296,8 +304,10 @@ int main(int argc, char** argv) {
             real_owned.push_back(std::make_unique<polypp_market::YukselMarketAdapter>(true, 6e-7, "default"));
         }
 #endif
-        for (auto& ra : real_owned) {
-            SolverReport rrep = real_runner.run_solver(*ra, datasets, rcfg);
+        std::vector<ISolverAdapter*> real_ptrs;
+        for (auto& ra : real_owned) real_ptrs.push_back(ra.get());
+        BenchmarkReport real_br = real_runner.compare_streaming(store, entries, real_ptrs, rcfg);
+        for (auto& rrep : real_br.solvers) {
             for (auto& dm : rrep.datasets) {
                 if (dm.skipped) continue;
                 auto wc = dm.scalars.find("nreal_well_cond_mismatches");
