@@ -2,8 +2,8 @@
 
 ### Measuring Throughput, Numerical Accuracy, and Trade-Offs Against Eigen, GSL, MPSolve, Yuksel `cyPolynomial`, NumPy, and NAG
 
-**Version:** 2.3  
-**Libraries Tested:** `polypp` C11 binary library and Python/NumPy package; Eigen 3.4.0; GNU Scientific Library (GSL) 2.8; MPSolve 3.2.3; Yuksel `cyPolynomial`; NumPy 2.3.5; NAG Library (architectural comparison only; live timings omitted because NAG is proprietary).  
+**Version:** 2.4  
+**Libraries Tested:** `polypp` zero-OpenMP C11 binary library and Python/NumPy package; Eigen 3.4.0; GNU Scientific Library (GSL) 2.8; MPSolve 3.2.3; Yuksel `cyPolynomial`; NumPy 2.3.5; NAG Library (architectural comparison only; live timings omitted because NAG is proprietary).  
 **Test Hardware:** AMD Ryzen 5 5600G (6 cores / 8 logical threads enabled in Linux, AVX2 with fused multiply-add), NVIDIA GeForce RTX 4060 (GPU benchmarks only), Ubuntu Linux, GCC 15.2.0 (`-O3 -march=native`), Python 3.14.4.  
 **Interactive Reports:** Raw measurements and runnable Jupyter notebooks are included in [`notebooks/`](notebooks/):
 - [01_throughput_and_scaling.ipynb](notebooks/01_throughput_and_scaling.ipynb) — Throughput, domain workloads, vectorization, thread scaling, warm starts, and high-degree scaling
@@ -74,7 +74,7 @@ Each library runs on exactly **1 CPU thread**. `polypp` uses CPU vector instruct
 
 ### 2.2 Multithreaded CPU Throughput (C++, 8 Threads)
 
-Here, all three libraries distribute the same batch across **8 CPU threads** using OpenMP. Both 64-bit and 32-bit `polypp` batch modes are shown.
+Here, all three libraries distribute the same batch across **8 CPU threads** from the benchmark harness. Because `libpolypp` is stateless and single-threaded with zero OpenMP runtime dependencies, caller threads partition the shared buffer without copies via the strided C11 interface (`row_stride = N`, aligned to multiples of 8 for bit-exact single-thread equivalence; copy-paste `std::thread` and application-side OpenMP examples are available in [`examples/multithreading/`](https://github.com/cristianburrini/polypp-community/tree/main/examples/multithreading)). Both 64-bit and 32-bit `polypp` batch modes are shown.
 
 | Degree | `polypp` 64-bit (8 threads) | `polypp` 32-bit (8 threads) | GSL 2.8 (8 threads) | Eigen 3.4 (8 threads) | `polypp` 64-bit vs. GSL | `polypp` 64-bit vs. Eigen |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -129,7 +129,7 @@ Eigen, GSL, and NumPy solve polynomials by computing eigenvalues of a $D \times 
 
 ### 2.5 Python / NumPy Cold-Start Throughput (8 Threads)
 
-In Python, `polypp` passes contiguous NumPy arrays directly to the compiled C library without copying. We compare against both a standard `np.roots` loop and batched `np.linalg.eigvals` on companion matrices (the fastest pure-NumPy batch approach).
+In Python, `polypp` passes contiguous NumPy arrays directly to the compiled C library without copying and distributes slices across CPU cores automatically via `num_threads` using Python's standard-library thread pool over GIL-releasing strided C calls (with zero OpenMP dependency). We compare against both a standard `np.roots` loop and batched `np.linalg.eigvals` on companion matrices (the fastest pure-NumPy batch approach).
 
 | Degree | `polypp` batch 64-bit | `polypp` batch 32-bit | `polypp.solve_poly` (drop-in) | NumPy batched `eigvals` | `np.roots` loop | Batch 64-bit vs. `eigvals` |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -285,7 +285,7 @@ Every library below is evaluated against the exact four criteria defined in Sect
 | **1. Execution speed** | Vectorized CPU batches (AVX2, NEON), multithreaded, optional CUDA GPU (`D <= 16` real intervals), $O(D^2)$ high-degree | Single-polynomial CPU (caller can wrap threads), $O(D^3)$ companion matrix | Batched $O(D^3)$ `eigvals` or Python loop `np.roots` | Single-polynomial arbitrary precision; orders of magnitude slower on batches | Fast single-polynomial CPU for bounded real intervals | Single-polynomial CPU |
 | **2. Accuracy & error guarantees** | Fast fixed precision (32/64-bit) **plus** certified mode with guaranteed error disks, cluster multiplicities, per-root condition number $\kappa_i$ & backward error $\eta_i$ (with extended internal precision) | Fixed 64-bit only; no error bounds; silent failure on clusters / $D \ge 64$ (Eigen) | Fixed 64-bit only; no error bounds; silent failure on clusters | Guaranteed error disks with **unlimited** arbitrary precision | Fixed 32/64-bit only; no error bounds | Fixed 64-bit with heuristic per-root $\kappa_i$ and $\eta_i$; no multiprecision escalation |
 | **3. Workload support** | Real & complex coefficients, real-only, bounded `[t_min, t_max]` intervals, real & complex warm-start continuation; monomial basis | Real & complex (Eigen); real-only (GSL); cold start only; monomial basis | Real & complex; cold start only; monomial & orthogonal bases (`np.polynomial`) | Real & complex (including exact rational inputs); cold start only | Real coefficients on bounded intervals only; cold start only | Real & complex; cold start only; monomial basis |
-| **4. Integration & licensing** | C11 shared library + zero-copy Python/NumPy wheels (Linux, macOS, Windows); zero runtime deps beyond optional OpenMP/CUDA; Dual license (free non-commercial / commercial SDK) | C++ header-only (Eigen, MPL-2.0) or C library (GSL, GPL-3.0) | Native Python (BSD-3-Clause) | C library requiring GMP/MPFR (GPL-3.0 / LGPL) | Single C++ header (MIT) | Paid enterprise license; C/Fortran/Python wrappers |
+| **4. Integration & licensing** | Unified C11 shared library + zero-copy Python/NumPy wheels (Linux, macOS, Windows); zero OpenMP or third-party runtime dependencies (standard OS/C runtime only; optional CUDA library); Dual license (free non-commercial / commercial SDK) | C++ header-only (Eigen, MPL-2.0) or C library (GSL, GPL-3.0) | Native Python (BSD-3-Clause) | C library requiring GMP/MPFR (GPL-3.0 / LGPL) | Single C++ header (MIT) | Paid enterprise license; C/Fortran/Python wrappers |
 
 ![Throughput vs. Hard-Case Accuracy](results/figures/fig09_pareto_frontier.png)
 *Figure 9: Throughput at $D = 15\text{–}16$ vs. mean accurate decimal digits on hard stress cases ($W_{15}$, Mignotte, shifted triple cluster).*
@@ -313,15 +313,15 @@ Beyond the 10-case stress suite shown in Section 4, `polypp` is continuously tes
 All benchmark sources, raw JSON results, and notebooks in this repository are self-contained and reproducible on your own hardware:
 
 ```bash
-# 1. Install the polypp Python package and unpack the C11 binary SDK
+# 1. Install the polypp Python package and unpack the unified zero-OpenMP C11 binary SDK
 pip install polypp
-tar -xzf polypp-sdk-<ver>-linux-x86_64-omp.tar.gz -C ./sdk
+tar -xzf polypp-sdk-<ver>-linux-x86_64.tar.gz -C ./sdk
 
 # 2. Run the full C++ and Python benchmark suite and regenerate all notebooks and figures
-python3 benchmarks/run_benchmarks.py --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x86_64-omp
+python3 benchmarks/run_benchmarks.py --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x86_64
 
 # 3. Or run a ~20-second quick verification pass
-python3 benchmarks/run_benchmarks.py --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x86_64-omp --quick
+python3 benchmarks/run_benchmarks.py --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x86_64 --quick
 
 # 4. Run standardized polybench v1.9.2 evaluation on certified reference datasets
 pip install git+https://github.com/cristianburrini/polybench.git@v1.9.2

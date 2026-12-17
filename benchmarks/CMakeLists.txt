@@ -7,7 +7,7 @@ project(polypp_benchmarks
 )
 
 # Strictly consume the released binary SDK from https://github.com/cristianburrini/polypp-releases
-# Pass -DCMAKE_PREFIX_PATH=/path/to/unpacked/polypp-sdk-<ver>-<platform>-<variant>
+# Pass -DCMAKE_PREFIX_PATH=/path/to/unpacked/polypp-sdk-<ver>-<platform>
 # Note: Linux manylinux_2_28 SDK archives install under lib64/, while Debian/Ubuntu CMake
 # defaults FIND_LIBRARY_USE_LIB64_PATHS to OFF; enable lib64 lookup explicitly.
 set_property(GLOBAL PROPERTY FIND_LIBRARY_USE_LIB64_PATHS TRUE)
@@ -18,10 +18,11 @@ if(NOT polypp_FOUND)
         "Download the SDK archive for your platform from:\n"
         "  https://github.com/cristianburrini/polypp-releases/releases\n"
         "Unpack it and re-run CMake with:\n"
-        "  cmake -S benchmarks -B build_bench -DCMAKE_PREFIX_PATH=/path/to/polypp-sdk-<ver>-<platform>-omp"
+        "  cmake -S benchmarks -B build_bench -DCMAKE_PREFIX_PATH=/path/to/polypp-sdk-<ver>-<platform>"
     )
 endif()
 
+find_package(Threads REQUIRED)
 find_package(OpenMP COMPONENTS CXX QUIET)
 
 # Auto-detect competitor libraries (all optional; gracefully skipped if absent)
@@ -49,7 +50,7 @@ set_target_properties(polypp_bench_cpp PROPERTIES
     CXX_EXTENSIONS OFF
 )
 
-target_link_libraries(polypp_bench_cpp PRIVATE polypp::polypp)
+target_link_libraries(polypp_bench_cpp PRIVATE polypp::polypp Threads::Threads)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     target_compile_options(polypp_bench_cpp PRIVATE -O3 -march=native -Wall -Wextra)
@@ -136,7 +137,7 @@ if(POLYBENCH_INCLUDE_DIR)
         CXX_EXTENSIONS OFF
     )
     target_include_directories(polybench_market_cpp PRIVATE "${POLYBENCH_INCLUDE_DIR}" "${POLYBENCH_ADAPTERS_CPP}")
-    target_link_libraries(polybench_market_cpp PRIVATE polypp::polypp)
+    target_link_libraries(polybench_market_cpp PRIVATE polypp::polypp Threads::Threads)
     include(CheckSymbolExists)
     get_target_property(_POLYPP_INC polypp::polypp INTERFACE_INCLUDE_DIRECTORIES)
     set(CMAKE_REQUIRED_INCLUDES "${_POLYPP_INC}")
