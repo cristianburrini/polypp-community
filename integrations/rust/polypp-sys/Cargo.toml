@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 polypp contributors
+
+[package]
+name = "polypp-sys"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Raw C11 Foreign Function Interface (FFI) bindings to the prebuilt polypp Binary SDK"
+links = "polypp"
+
+[dependencies]

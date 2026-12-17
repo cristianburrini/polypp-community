@@ -18,3 +18,23 @@ __pycache__/
 .venv/
 venv/
 *.whl
+
+# Rust build artifacts
+target/
+Cargo.lock
+
+# MATLAB / GNU Octave compiled MEX binaries
+*.mex
+*.mexa64
+*.mexw64
+*.mexmaci64
+*.mexmaca64
+
+# Julia local environment manifests
+Manifest.toml
+
+# C# / .NET build artifacts
+bin/
+obj/
+*.pdb
+*.user

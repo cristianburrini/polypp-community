@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 polypp contributors
+
+[workspace]
+members = [
+    "polypp-sys",
+    "polypp",
+]
+resolver = "2"
