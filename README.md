@@ -46,11 +46,11 @@ Welcome to **`polypp-community`**, the open-source (MIT-licensed) hub for reprod
    ```
 2. **Download & unpack the C11 Binary SDK** for your platform from [polypp-releases](https://github.com/cristianburrini/polypp-releases/releases):
    ```bash
-   tar -xzf polypp-sdk-<ver>-linux-x86_64-omp.tar.gz -C ./sdk
+   tar -xzf polypp-sdk-<ver>-linux-x86_64.tar.gz -C ./sdk
    ```
 3. **Run the full C++ & Python benchmark suite and regenerate all notebooks & figures:**
    ```bash
-   python3 benchmarks/run_benchmarks.py --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x86_64-omp
+   python3 benchmarks/run_benchmarks.py --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x86_64
    ```
    *(Or pass `--quick` for a ~20-second verification run; see [`benchmarks/README.md`](benchmarks/README.md) for competitor installation and optional NAG plug-in flags.)*
 
@@ -60,6 +60,7 @@ Welcome to **`polypp-community`**, the open-source (MIT-licensed) hub for reprod
 
 | Path | Purpose |
 | :--- | :--- |
+| [`examples/multithreading/`](examples/multithreading/) | Copy-paste multi-core examples over the zero-OpenMP strided C11 SDK (`std::thread`, application-side OpenMP) and Python `num_threads` |
 | [`benchmarks/`](benchmarks/) | Head-to-head C++ & Python harnesses, whitepaper, raw JSON data, high-DPI figures, and executed Jupyter notebooks |
 | [`demos/raytrace_showcase/`](demos/raytrace_showcase/) | Native Win32 / X11 / CUDA analytical ray-tracing (`D=4`, `D=6`) & FP64 Precision Diff Microscope visual showcase |
 | [`tests/`](tests/) | Automated `pytest` verification suite auditing schemas, 80-digit oracle soundness, notebook execution, and public-SDK-only hygiene |
@@ -70,7 +71,7 @@ Welcome to **`polypp-community`**, the open-source (MIT-licensed) hub for reprod
 ## Related Repositories
 
 - **[`cristianburrini/polybench`](https://github.com/cristianburrini/polybench)** — Open-source (MIT) solver-neutral polynomial evaluation framework, 256-bit dual-oracle `.pbench` shards, symmetric Solver Registry (`adapters/`), and 1-click Google Colab troubleshooting notebooks.
-- **[`cristianburrini/polypp-releases`](https://github.com/cristianburrini/polypp-releases)** — Official prebuilt C11 Binary SDKs (`-omp` / `-noomp`), Python wheels, SHA-256 checksums, public `polypp_capi.h`, and SDK documentation.
+- **[`cristianburrini/polypp-releases`](https://github.com/cristianburrini/polypp-releases)** — Official prebuilt unified zero-OpenMP C11 Binary SDKs, Python wheels, SHA-256 checksums, public `polypp_capi.h`, and SDK documentation.
 
 ## License
 

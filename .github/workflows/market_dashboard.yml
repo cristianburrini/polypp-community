@@ -71,8 +71,8 @@ jobs:
           fi
           echo "POLYPP_RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
           gh release download "$TAG" --repo cristianburrini/polypp-releases \
-            --pattern "*linux-x86_64-omp*.tar.gz" --pattern "*.whl" -D _sdk_dl
-          tar -xzf _sdk_dl/*linux-x86_64-omp*.tar.gz -C _sdk --strip-components=1
+            --pattern "*linux-x86_64.tar.gz" --pattern "*.whl" -D _sdk_dl
+          tar -xzf _sdk_dl/*linux-x86_64.tar.gz -C _sdk --strip-components=1
           /tmp/benchvenv/bin/pip install _sdk_dl/*.whl
 
       - name: Verify O(1) manifest certifications & fetch polybench datasets-v6 (51 public shards, .pbench.gz)

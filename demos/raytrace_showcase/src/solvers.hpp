@@ -48,6 +48,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <thread>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -297,9 +298,6 @@ class ShowcaseSolverContext {
 public:
     explicit ShowcaseSolverContext(bool single_threaded = false)
         : single_threaded_(single_threaded) {
-        polypp_options_init(&polypp_opts_);
-        polypp_opts_.num_threads = single_threaded_ ? 1 : 0; // 1 = pure single-threaded AVX2 SIMD; 0 = all OMP threads
-        polypp_opts_.min_chunk = 512;
 #if defined(SHOWCASE_HAS_CUDA)
         if (polypp_cuda_workspace_create(&cuda_ws_, 1024 * 1024) == POLYPP_OK) {
             cudaEventCreate(&ev_start_);
@@ -312,7 +310,6 @@ public:
 
     void set_single_threaded(bool st) {
         single_threaded_ = st;
-        polypp_opts_.num_threads = single_threaded_ ? 1 : 0;
     }
 
     bool is_single_threaded() const { return single_threaded_; }
@@ -353,10 +350,20 @@ public:
 
         if (kind == SolverKind::POLYPP_CPU_FP32) {
             scratch_f32_.resize(N);
-            const polypp_options_t* opts_ptr = single_threaded_ ? nullptr : &polypp_opts_;
             const auto t0 = std::chrono::steady_clock::now();
-            polypp_solve_batch_first_root_float(
-                D, N, coeffs_soa_f32, nullptr, nullptr, scratch_f32_.data(), out_hit.data(), opts_ptr);
+            if (single_threaded_ || N <= 512) {
+                polypp_solve_batch_first_root_float(
+                    D, N, coeffs_soa_f32, nullptr, nullptr, scratch_f32_.data(), out_hit.data(), nullptr);
+            } else {
+                dispatch_strided_slices(N, 512, [&](std::size_t s, std::size_t c) {
+                    polypp_options_t opts;
+                    polypp_options_init(&opts);
+                    opts.row_stride = N;
+                    polypp_solve_batch_first_root_float(
+                        D, c, coeffs_soa_f32 + s, nullptr, nullptr,
+                        scratch_f32_.data() + s, out_hit.data() + s, &opts);
+                });
+            }
             const auto t1 = std::chrono::steady_clock::now();
             timing.wall_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
             timing.kernel_ms = timing.wall_ms;
@@ -365,10 +372,20 @@ public:
         }
 
         if (kind == SolverKind::POLYPP_CPU_FP64) {
-            const polypp_options_t* opts_ptr = single_threaded_ ? nullptr : &polypp_opts_;
             const auto t0 = std::chrono::steady_clock::now();
-            polypp_solve_batch_first_root_double(
-                D, N, coeffs_soa_f64, nullptr, nullptr, out_t.data(), out_hit.data(), opts_ptr);
+            if (single_threaded_ || N <= 512) {
+                polypp_solve_batch_first_root_double(
+                    D, N, coeffs_soa_f64, nullptr, nullptr, out_t.data(), out_hit.data(), nullptr);
+            } else {
+                dispatch_strided_slices(N, 512, [&](std::size_t s, std::size_t c) {
+                    polypp_options_t opts;
+                    polypp_options_init(&opts);
+                    opts.row_stride = N;
+                    polypp_solve_batch_first_root_double(
+                        D, c, coeffs_soa_f64 + s, nullptr, nullptr,
+                        out_t.data() + s, out_hit.data() + s, &opts);
+                });
+            }
             const auto t1 = std::chrono::steady_clock::now();
             timing.wall_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
             timing.kernel_ms = timing.wall_ms;
@@ -596,8 +613,49 @@ public:
     }
 
 private:
+    template <typename Fn>
+    static void dispatch_strided_slices(std::size_t n, std::size_t min_chunk, Fn&& fn) {
+        const std::size_t aligned_min = std::max<std::size_t>(8, ((min_chunk + 7u) / 8u) * 8u);
+#if defined(SHOWCASE_HAS_OPENMP) && defined(_OPENMP)
+        const int max_t = omp_get_max_threads();
+        if (max_t <= 1 || n <= aligned_min) {
+            fn(0u, n);
+            return;
+        }
+        const std::size_t n_tasks = std::min<std::size_t>(
+            static_cast<std::size_t>(max_t), (n + aligned_min - 1u) / aligned_min);
+        const std::size_t chunk = (((n + n_tasks - 1u) / n_tasks + 7u) / 8u) * 8u;
+        #pragma omp parallel num_threads(static_cast<int>(n_tasks))
+        {
+            const std::size_t tid = static_cast<std::size_t>(omp_get_thread_num());
+            const std::size_t s = tid * chunk;
+            if (s < n) {
+                fn(s, std::min(chunk, n - s));
+            }
+        }
+#else
+        const unsigned hc = std::thread::hardware_concurrency();
+        const std::size_t max_t = hc > 0u ? static_cast<std::size_t>(hc) : 1u;
+        if (max_t <= 1u || n <= aligned_min) {
+            fn(0u, n);
+            return;
+        }
+        const std::size_t n_tasks = std::min<std::size_t>(max_t, (n + aligned_min - 1u) / aligned_min);
+        const std::size_t chunk = (((n + n_tasks - 1u) / n_tasks + 7u) / 8u) * 8u;
+        std::vector<std::thread> workers;
+        workers.reserve(n_tasks > 0 ? n_tasks - 1u : 0u);
+        for (std::size_t tid = 1u; tid < n_tasks; ++tid) {
+            const std::size_t s = tid * chunk;
+            if (s >= n) break;
+            const std::size_t c = std::min(chunk, n - s);
+            workers.emplace_back([&, s, c]() { fn(s, c); });
+        }
+        fn(0u, std::min(chunk, n));
+        for (auto& w : workers) w.join();
+#endif
+    }
+
     bool single_threaded_ = false;
-    polypp_options_t polypp_opts_{};
     std::vector<float> scratch_f32_;
 
 #if defined(SHOWCASE_HAS_CUDA)

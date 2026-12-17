@@ -53,17 +53,17 @@ pip install numpy scipy matplotlib mpmath nbformat nbclient ipykernel pytest
   ```
 - **C / C++ Binary SDK:** Download the platform archive from [`polypp-releases`](https://github.com/cristianburrini/polypp-releases/releases) and unpack it:
   ```bash
-  tar -xzf polypp-sdk-<ver>-linux-x86_64-omp.tar.gz -C ./sdk
+  tar -xzf polypp-sdk-<ver>-linux-x86_64.tar.gz -C ./sdk
   ```
 
 ### 3. Run the Full Suite & Regenerate Executed Notebooks
 
 ```bash
 # Full publication-grade benchmark run + notebook execution + figure regeneration
-python3 benchmarks/run_benchmarks.py --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x86_64-omp
+python3 benchmarks/run_benchmarks.py --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x86_64
 
 # Fast smoke run (~15-30 seconds) for CI or quick verification
-python3 benchmarks/run_benchmarks.py --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x86_64-omp --quick
+python3 benchmarks/run_benchmarks.py --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x86_64 --quick
 ```
 
 ### 4. Optional Commercial NAG Library Plug-In
@@ -74,7 +74,7 @@ Because the NAG Library is proprietary commercial software, live NAG timings are
 - **C++ (`libnagc_nag`):** Pass your NAG header and library paths to the orchestrator:
   ```bash
   python3 benchmarks/run_benchmarks.py \
-      --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x86_64-omp \
+      --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x86_64 \
       --nag-include /opt/nag/cll6i28dcl/include \
       --nag-lib /opt/nag/cll6i28dcl/lib/libnagc_nag.so
   ```

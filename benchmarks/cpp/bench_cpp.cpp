@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -27,6 +28,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(POLYPP_BENCH_HAS_OMP) && defined(_OPENMP)
@@ -65,6 +67,117 @@ using cd = std::complex<double>;
 using cld = std::complex<long double>;
 
 static volatile double g_sink = 0.0;
+
+// ============================================================================
+// Client-side multi-core strided dispatch over stateless zero-OpenMP libpolypp
+// ============================================================================
+template <typename Fn>
+inline void run_strided_mt(std::size_t n, std::size_t min_chunk, Fn&& fn) {
+    if (n == 0) return;
+    const std::size_t aligned_min = std::max<std::size_t>(8, ((min_chunk + 7u) / 8u) * 8u);
+#if defined(POLYPP_BENCH_HAS_OMP) && defined(_OPENMP)
+    const int max_t = omp_get_max_threads();
+    if (max_t <= 1 || n <= aligned_min) {
+        fn(0u, n);
+        return;
+    }
+    const std::size_t n_tasks = std::min<std::size_t>(
+        static_cast<std::size_t>(max_t), (n + aligned_min - 1u) / aligned_min);
+    const std::size_t chunk = (((n + n_tasks - 1u) / n_tasks + 7u) / 8u) * 8u;
+    #pragma omp parallel num_threads(static_cast<int>(n_tasks))
+    {
+        const std::size_t tid = static_cast<std::size_t>(omp_get_thread_num());
+        const std::size_t s = tid * chunk;
+        if (s < n) {
+            const std::size_t c = std::min(chunk, n - s);
+            fn(s, c);
+        }
+    }
+#else
+    const unsigned hc = std::thread::hardware_concurrency();
+    const std::size_t max_t = hc > 0u ? static_cast<std::size_t>(hc) : 1u;
+    if (max_t <= 1u || n <= aligned_min) {
+        fn(0u, n);
+        return;
+    }
+    const std::size_t n_tasks = std::min<std::size_t>(max_t, (n + aligned_min - 1u) / aligned_min);
+    const std::size_t chunk = (((n + n_tasks - 1u) / n_tasks + 7u) / 8u) * 8u;
+    std::vector<std::thread> workers;
+    workers.reserve(n_tasks > 0 ? n_tasks - 1u : 0u);
+    for (std::size_t tid = 1u; tid < n_tasks; ++tid) {
+        const std::size_t s = tid * chunk;
+        if (s >= n) break;
+        const std::size_t c = std::min(chunk, n - s);
+        workers.emplace_back([&, s, c]() { fn(s, c); });
+    }
+    fn(0u, std::min(chunk, n));
+    for (auto& w : workers) w.join();
+#endif
+}
+
+inline void solve_batch_double_mt(int deg, std::size_t n, const double* c,
+                                  double* re, double* im, std::size_t min_chunk) {
+    run_strided_mt(n, min_chunk, [&](std::size_t s, std::size_t cnt) {
+        polypp_solve_batch_double_strided(deg, cnt, c + s, re + s, im + s, n);
+    });
+}
+
+inline void solve_batch_float_mt(int deg, std::size_t n, const float* c,
+                                 float* re, float* im, std::size_t min_chunk) {
+    run_strided_mt(n, min_chunk, [&](std::size_t s, std::size_t cnt) {
+        polypp_solve_batch_float_strided(deg, cnt, c + s, re + s, im + s, n);
+    });
+}
+
+inline void solve_batch_real_double_mt(int deg, std::size_t n, const double* c,
+                                       double* rr, int* nr, std::size_t min_chunk) {
+    run_strided_mt(n, min_chunk, [&](std::size_t s, std::size_t cnt) {
+        polypp_solve_batch_real_double_strided(deg, cnt, c + s, rr + s, nr + s, n);
+    });
+}
+
+inline void solve_batch_cmplx_double_mt(int deg, std::size_t n, const double* cr, const double* ci,
+                                        double* re, double* im, std::size_t min_chunk) {
+    run_strided_mt(n, min_chunk, [&](std::size_t s, std::size_t cnt) {
+        polypp_solve_batch_cmplx_double_strided(deg, cnt, cr + s, ci + s, re + s, im + s, n);
+    });
+}
+
+inline void solve_batch_cmplx_float_mt(int deg, std::size_t n, const float* cr, const float* ci,
+                                       float* re, float* im, std::size_t min_chunk) {
+    run_strided_mt(n, min_chunk, [&](std::size_t s, std::size_t cnt) {
+        polypp_solve_batch_cmplx_float_strided(deg, cnt, cr + s, ci + s, re + s, im + s, n);
+    });
+}
+
+inline std::size_t solve_batch_warm_double_mt(int deg, std::size_t n, const double* c,
+                                              double* re, double* im,
+                                              double* hre, double* him, uint8_t* hvalid,
+                                              int max_iter, double tol, std::size_t min_chunk) {
+    std::atomic<std::size_t> total{0};
+    run_strided_mt(n, min_chunk, [&](std::size_t s, std::size_t cnt) {
+        const std::size_t h = polypp_solve_batch_warm_double_strided(
+            deg, cnt, c + s, re + s, im + s, hre + s, him + s, hvalid + s, max_iter, tol, n);
+        total.fetch_add(h, std::memory_order_relaxed);
+    });
+    return total.load(std::memory_order_relaxed);
+}
+
+inline std::size_t solve_batch_certified_double_mt(int deg, std::size_t n, const double* c,
+                                                   double* re, double* im,
+                                                   double* radii, int* cids, uint8_t* status,
+                                                   double rel_tol, double abs_tol, int allow_dd,
+                                                   std::size_t min_chunk) {
+    std::atomic<std::size_t> total{0};
+    run_strided_mt(n, min_chunk, [&](std::size_t s, std::size_t cnt) {
+        const std::size_t e = polypp_solve_batch_certified_double_strided(
+            deg, cnt, c + s, re + s, im + s,
+            radii ? radii + s : nullptr, cids ? cids + s : nullptr,
+            status ? status + s : nullptr, rel_tol, abs_tol, allow_dd, n);
+        total.fetch_add(e, std::memory_order_relaxed);
+    });
+    return total.load(std::memory_order_relaxed);
+}
 
 // ============================================================================
 // Minimal RFC 8259 JSON serialization helpers
@@ -600,13 +713,13 @@ std::string run_throughput_vs_degree(bool quick, int repeats) {
         st_polypp_1t.max_berr = measure_berr_soa(256);
 
         auto st_polypp_omp = time_batch([&]() {
-            polypp_solve_batch_double_omp(deg, n_polypp, data.soa.data(), re64.data(), im64.data(), 1024);
+            solve_batch_double_mt(deg, n_polypp, data.soa.data(), re64.data(), im64.data(), 1024);
             g_sink += re64[0];
         }, n_polypp, repeats);
         st_polypp_omp.max_berr = measure_berr_soa(256);
 
         auto st_polypp_f32_omp = time_batch([&]() {
-            polypp_solve_batch_float_omp(deg, n_polypp, data.soa_f32.data(), re32.data(), im32.data(), 1024);
+            solve_batch_float_mt(deg, n_polypp, data.soa_f32.data(), re32.data(), im32.data(), 1024);
             g_sink += re32[0];
         }, n_polypp, repeats);
         {
@@ -623,13 +736,13 @@ std::string run_throughput_vs_degree(bool quick, int repeats) {
         }
 
         auto st_polypp_real_omp = time_batch([&]() {
-            polypp_solve_batch_real_double_omp(deg, n_polypp, data.soa.data(), real_roots.data(), nreal.data(), 1024);
+            solve_batch_real_double_mt(deg, n_polypp, data.soa.data(), real_roots.data(), nreal.data(), 1024);
             g_sink += real_roots[0] + nreal[0];
         }, n_polypp, repeats);
 
         auto st_polypp_cmplx_omp = time_batch([&]() {
-            polypp_solve_batch_cmplx_double_omp(deg, n_polypp, cdata.cr_soa.data(), cdata.ci_soa.data(),
-                                                re64.data(), im64.data(), 1024);
+            solve_batch_cmplx_double_mt(deg, n_polypp, cdata.cr_soa.data(), cdata.ci_soa.data(),
+                                        re64.data(), im64.data(), 1024);
             g_sink += re64[0];
         }, n_polypp, repeats);
         {
@@ -648,7 +761,7 @@ std::string run_throughput_vs_degree(bool quick, int repeats) {
         const std::size_t n_cert = std::min<std::size_t>(n_polypp, (deg <= 16) ? n_polypp : 2048);
         std::size_t cert_escalated = 0;
         auto st_polypp_cert_omp = time_batch([&]() {
-            cert_escalated = polypp_solve_batch_certified_double_omp(
+            cert_escalated = solve_batch_certified_double_mt(
                 deg, n_cert, data.soa.data(), re64.data(), im64.data(),
                 radii.data(), cids.data(), status.data(), 1e-12, 0.0, 1, 512);
             g_sink += re64[0] + static_cast<double>(cert_escalated);
@@ -850,12 +963,12 @@ std::string run_domain_workloads(bool quick, int repeats) {
         }, sp.n, repeats);
 
         auto st_ro_omp = time_batch([&]() {
-            polypp_solve_batch_real_double_omp(sp.deg, sp.n, data.soa.data(), rr.data(), nr.data(), 1024);
+            solve_batch_real_double_mt(sp.deg, sp.n, data.soa.data(), rr.data(), nr.data(), 1024);
             g_sink += rr[0] + nr[0];
         }, sp.n, repeats);
 
         auto st_all_omp = time_batch([&]() {
-            polypp_solve_batch_double_omp(sp.deg, sp.n, data.soa.data(), re.data(), im.data(), 1024);
+            solve_batch_double_mt(sp.deg, sp.n, data.soa.data(), re.data(), im.data(), 1024);
             g_sink += re[0];
         }, sp.n, repeats);
 
@@ -955,11 +1068,11 @@ std::string run_domain_workloads(bool quick, int repeats) {
             g_sink += re64[0];
         }, n, repeats);
         auto st_comp = time_batch([&]() {
-            polypp_solve_batch_cmplx_double_omp(deg, n, cdata.cr_soa.data(), cdata.ci_soa.data(), re64.data(), im64.data(), 512);
+            solve_batch_cmplx_double_mt(deg, n, cdata.cr_soa.data(), cdata.ci_soa.data(), re64.data(), im64.data(), 512);
             g_sink += re64[0];
         }, n, repeats);
         auto st_cf32 = time_batch([&]() {
-            polypp_solve_batch_cmplx_float_omp(deg, n, cdata.cr_soa_f32.data(), cdata.ci_soa_f32.data(), re32.data(), im32.data(), 512);
+            solve_batch_cmplx_float_mt(deg, n, cdata.cr_soa_f32.data(), cdata.ci_soa_f32.data(), re32.data(), im32.data(), 512);
             g_sink += re32[0];
         }, n, repeats);
 
@@ -1059,7 +1172,7 @@ std::string run_isa_and_thread_scaling(bool quick, int repeats) {
                 g_sink += re[0];
             }, n, repeats);
             auto st_omp = time_batch([&]() {
-                polypp_solve_batch_double_omp(deg, n, data.soa.data(), re.data(), im.data(), 1024);
+                solve_batch_double_mt(deg, n, data.soa.data(), re.data(), im.data(), 1024);
                 g_sink += re[0];
             }, n, repeats);
             if (!first_isa) out << ",";
@@ -1093,7 +1206,7 @@ std::string run_isa_and_thread_scaling(bool quick, int repeats) {
                 if (tc == 1) {
                     polypp_solve_batch_double(deg, n, data.soa.data(), re.data(), im.data());
                 } else {
-                    polypp_solve_batch_double_omp(deg, n, data.soa.data(), re.data(), im.data(), 512);
+                    solve_batch_double_mt(deg, n, data.soa.data(), re.data(), im.data(), 512);
                 }
                 g_sink += re[0];
             }, n, repeats);
@@ -1130,7 +1243,7 @@ std::string run_warm_start_continuation(bool quick, int repeats) {
             g_sink += re[0];
         }, n, repeats);
         auto st_cold_omp = time_batch([&]() {
-            polypp_solve_batch_double_omp(deg, n, d0.soa.data(), re.data(), im.data(), 1024);
+            solve_batch_double_mt(deg, n, d0.soa.data(), re.data(), im.data(), 1024);
             g_sink += re[0];
         }, n, repeats);
 
@@ -1153,8 +1266,8 @@ std::string run_warm_start_continuation(bool quick, int repeats) {
             std::vector<uint8_t> h_valid(n, 0);
 
             // Seed hints from d0
-            polypp_solve_batch_warm_double_omp(deg, n, d0.soa.data(), re.data(), im.data(),
-                                               h_re.data(), h_im.data(), h_valid.data(), 10, 0.0, 1024);
+            solve_batch_warm_double_mt(deg, n, d0.soa.data(), re.data(), im.data(),
+                                       h_re.data(), h_im.data(), h_valid.data(), 10, 0.0, 1024);
             int step_1t = 0;
             std::size_t last_hits_1t = 0;
             auto st_w1 = time_batch([&]() {
@@ -1165,14 +1278,14 @@ std::string run_warm_start_continuation(bool quick, int repeats) {
             }, n, repeats);
 
             std::fill(h_valid.begin(), h_valid.end(), 0);
-            polypp_solve_batch_warm_double_omp(deg, n, d0.soa.data(), re.data(), im.data(),
-                                               h_re.data(), h_im.data(), h_valid.data(), 10, 0.0, 1024);
+            solve_batch_warm_double_mt(deg, n, d0.soa.data(), re.data(), im.data(),
+                                       h_re.data(), h_im.data(), h_valid.data(), 10, 0.0, 1024);
             int step_omp = 0;
             std::size_t last_hits_omp = 0;
             auto st_womp = time_batch([&]() {
                 const double* src = (step_omp++ & 1) ? d0.soa.data() : c1_soa.data();
-                last_hits_omp = polypp_solve_batch_warm_double_omp(deg, n, src, re.data(), im.data(),
-                                                                   h_re.data(), h_im.data(), h_valid.data(), 10, 0.0, 1024);
+                last_hits_omp = solve_batch_warm_double_mt(deg, n, src, re.data(), im.data(),
+                                                           h_re.data(), h_im.data(), h_valid.data(), 10, 0.0, 1024);
                 g_sink += re[0] + static_cast<double>(last_hits_omp);
             }, n, repeats);
 
@@ -1626,7 +1739,7 @@ std::string run_mixed_batch_escalation(bool quick, int repeats) {
 
     // 1. polypp FP64 fast batch (uncertified)
     auto st_fp64 = time_batch([&]() {
-        polypp_solve_batch_double_omp(deg, n, data.soa.data(), re.data(), im.data(), 512);
+        solve_batch_double_mt(deg, n, data.soa.data(), re.data(), im.data(), 512);
         g_sink += re[0];
     }, n, repeats);
     const double fp64_hard_ferr = hard_lane_ferr();
@@ -1634,7 +1747,7 @@ std::string run_mixed_batch_escalation(bool quick, int repeats) {
     // 2. polypp Certified Adaptive FP64 -> DD-106 batch
     std::size_t escalated = 0;
     auto st_cert = time_batch([&]() {
-        escalated = polypp_solve_batch_certified_double_omp(
+        escalated = solve_batch_certified_double_mt(
             deg, n, data.soa.data(), re.data(), im.data(),
             radii.data(), cids.data(), status.data(), 1e-12, 0.0, 1, 256);
         g_sink += re[0] + static_cast<double>(escalated);
@@ -1732,15 +1845,23 @@ int main(int argc, char** argv) {
 
     int maj = 0, min = 0, pat = 0;
     polypp_get_version(&maj, &min, &pat);
-    int has_avx2 = 0, has_fma = 0, has_omp = 0, max_threads = 1, max_deg = 0;
-    polypp_get_capabilities(&has_avx2, &has_fma, &has_omp, &max_threads, &max_deg);
+    int has_avx2 = 0, has_fma = 0, max_deg = 0;
+    polypp_get_capabilities(&has_avx2, &has_fma, &max_deg);
+#if defined(POLYPP_BENCH_HAS_OMP) && defined(_OPENMP)
+    const int has_omp = 1;
+    const int max_threads = omp_get_max_threads();
+#else
+    const int has_omp = 0;
+    const unsigned hc = std::thread::hardware_concurrency();
+    const int max_threads = hc > 0u ? static_cast<int>(hc) : 1;
+#endif
 
-    // Warm up OpenMP thread pool once at startup so the first degree never pays pthread init latency
+    // Warm up client worker threads once at startup so the first degree never pays thread init latency
     {
         auto warm_d = bench::make_random_real_batch(4, 16384, 1ULL);
         std::vector<double> wre(4 * 16384), wim(4 * 16384);
         for (int w = 0; w < 4; ++w) {
-            polypp_solve_batch_double_omp(4, 16384, warm_d.soa.data(), wre.data(), wim.data(), 1024);
+            bench::solve_batch_double_mt(4, 16384, warm_d.soa.data(), wre.data(), wim.data(), 1024);
         }
         bench::g_sink += wre[0];
     }

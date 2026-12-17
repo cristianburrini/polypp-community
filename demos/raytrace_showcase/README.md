@@ -121,7 +121,7 @@ ctest --test-dir build_showcase_macos --output-on-failure
 sudo apt-get install -y libx11-dev  # for interactive X11 window (optional for headless mode)
 
 cmake -S demos/raytrace_showcase -B build_showcase_linux -DCMAKE_BUILD_TYPE=Release \
-  -DPOLYPP_SDK_PREFIX=/path/to/polypp-sdk-linux-x86_64-omp \
+  -DPOLYPP_SDK_PREFIX=/path/to/polypp-sdk-linux-x86_64 \
   -DPOLYPP_CUDA_LIB=/path/to/libpolypp_cuda.so \
   -DYUKSEL_INCLUDE_DIR=/path/to/cyCodeBase
 cmake --build build_showcase_linux -j

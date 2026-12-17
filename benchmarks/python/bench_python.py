@@ -261,44 +261,44 @@ def run_throughput_vs_degree(quick: bool, repeats: int) -> list[dict[str, Any]]:
 
         t_eigvals = _time_fn(_run_eigvals, n_eig, repeats, warmup=1)
 
-        t_solve_poly_1t = _time_fn(lambda: polypp.solve_poly(c0_desc_aos, order="descending", omp=False), n, repeats)
-        t_solve_poly_omp = _time_fn(lambda: polypp.solve_poly(c0_desc_aos, order="descending", omp=True), n, repeats)
+        t_solve_poly_1t = _time_fn(lambda: polypp.solve_poly(c0_desc_aos, order="descending", num_threads=1), n, repeats)
+        t_solve_poly_omp = _time_fn(lambda: polypp.solve_poly(c0_desc_aos, order="descending", num_threads=0), n, repeats)
         t_soa64_1t = _time_fn(
-            lambda: polypp.solve_batch(c0_asc, order="ascending", omp=False, out_re=out_re64, out_im=out_im64),
+            lambda: polypp.solve_batch(c0_asc, order="ascending", num_threads=1, out_re=out_re64, out_im=out_im64),
             n,
             repeats,
         )
         t_soa64_omp = _time_fn(
-            lambda: polypp.solve_batch(c0_asc, order="ascending", omp=True, out_re=out_re64, out_im=out_im64),
+            lambda: polypp.solve_batch(c0_asc, order="ascending", num_threads=0, out_re=out_re64, out_im=out_im64),
             n,
             repeats,
         )
         t_soa32_omp = _time_fn(
-            lambda: polypp.solve_batch(c0_f32, order="ascending", omp=True, out_re=out_re32, out_im=out_im32),
+            lambda: polypp.solve_batch(c0_f32, order="ascending", num_threads=0, out_re=out_re32, out_im=out_im32),
             n,
             repeats,
         )
         t_real_omp = _time_fn(
-            lambda: polypp.solve_batch_real(c0_asc, order="ascending", omp=True, out_roots=out_real, out_nreal=out_nreal),
+            lambda: polypp.solve_batch_real(c0_asc, order="ascending", num_threads=0, out_roots=out_real, out_nreal=out_nreal),
             n,
             repeats,
         )
         t_cmplx_omp = _time_fn(
-            lambda: polypp.solve_batch_cmplx(cr_asc, ci_asc, order="ascending", omp=True, out_re=out_re64, out_im=out_im64),
+            lambda: polypp.solve_batch_cmplx(cr_asc, ci_asc, order="ascending", num_threads=0, out_re=out_re64, out_im=out_im64),
             n,
             repeats,
         )
 
         # Warm-start continuation (delta = 1e-4)
         hints = polypp.PolyWarmHints.empty(deg, n)
-        polypp.solve_batch_warm(c0_asc, hints, omp=True, out_re=out_re64, out_im=out_im64)
+        polypp.solve_batch_warm(c0_asc, hints, num_threads=0, out_re=out_re64, out_im=out_im64)
         step = [0]
         last_hits = [0]
 
         def _warm_step() -> None:
             src = c1_asc if (step[0] & 1) == 0 else c0_asc
             step[0] += 1
-            _, _, h = polypp.solve_batch_warm(src, hints, omp=True, out_re=out_re64, out_im=out_im64)
+            _, _, h = polypp.solve_batch_warm(src, hints, num_threads=0, out_re=out_re64, out_im=out_im64)
             last_hits[0] = h
 
         t_warm_omp = _time_fn(_warm_step, n, repeats, warmup=2)
@@ -310,7 +310,7 @@ def run_throughput_vs_degree(quick: bool, repeats: int) -> list[dict[str, Any]]:
         cert_esc = [0]
 
         def _cert_step() -> None:
-            res = polypp.solve_batch_certified(c_cert, rel_tol=1e-12, omp=True)
+            res = polypp.solve_batch_certified(c_cert, rel_tol=1e-12, num_threads=0)
             cert_esc[0] = int(res.escalated)
 
         t_cert_omp = _time_fn(_cert_step, n_cert, repeats, warmup=1)
@@ -473,7 +473,7 @@ def run_python_mixed_batch(quick: bool, repeats: int) -> dict[str, Any]:
     out_re = np.empty((deg, n), dtype=np.float64)
     out_im = np.empty((deg, n), dtype=np.float64)
     t_fp64 = _time_fn(
-        lambda: polypp.solve_batch(c_asc, order="ascending", omp=True, out_re=out_re, out_im=out_im),
+        lambda: polypp.solve_batch(c_asc, order="ascending", num_threads=0, out_re=out_re, out_im=out_im),
         n,
         repeats,
     )
@@ -485,7 +485,7 @@ def run_python_mixed_batch(quick: bool, repeats: int) -> dict[str, Any]:
     cert_holder: list[Any] = [None]
 
     def _run_cert() -> None:
-        cert_holder[0] = polypp.solve_batch_certified(c_asc, order="ascending", rel_tol=1e-12, omp=True)
+        cert_holder[0] = polypp.solve_batch_certified(c_asc, order="ascending", rel_tol=1e-12, num_threads=0)
 
     t_cert = _time_fn(_run_cert, n, repeats, warmup=1)
     cert_res = cert_holder[0]
@@ -521,10 +521,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repeats", type=int, default=7, help="Timed repetitions per measurement (default: 7)")
     args = parser.parse_args(argv)
 
-    # Warm up OpenMP thread pool once so degree=2 never pays first-call pthread spin-up
+    # Warm up the Python ThreadPoolExecutor once so degree=2 never pays first-call thread spin-up
     _warm_c, _ = _make_dataset(4, 16384, seed=1)
     for _ in range(4):
-        polypp.solve_batch(_warm_c, order="ascending", omp=True)
+        polypp.solve_batch(_warm_c, order="ascending", num_threads=0)
 
     repeats = 3 if args.quick else max(1, args.repeats)
     caps = polypp.capabilities()
