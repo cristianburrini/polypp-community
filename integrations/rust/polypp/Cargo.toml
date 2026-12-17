@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 polypp contributors
+
+[package]
+name = "polypp"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Safe Rust wrapper over the prebuilt polypp C11 Binary SDK"
+
+[dependencies]
+polypp-sys = { path = "../polypp-sys" }

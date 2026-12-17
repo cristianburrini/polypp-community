@@ -188,6 +188,13 @@ def test_benchmarks_use_public_sdk_only() -> None:
         + list((REPO_ROOT / "demos").rglob("*.cpp"))
         + list((REPO_ROOT / "demos").rglob("CMakeLists.txt"))
         + [
+            p
+            for p in (REPO_ROOT / "integrations").rglob("*")
+            if p.is_file()
+            and p.suffix in {".rs", ".c", ".h", ".m", ".jl", ".cs", ".toml", ".csproj", ".md"}
+            and not any(part in {"target", "bin", "obj"} for part in p.parts)
+        ]
+        + [
             BENCH_DIR / "CMakeLists.txt",
             BENCH_DIR / "run_benchmarks.py",
             BENCH_DIR / "polybench_compare.py",
@@ -221,6 +228,49 @@ def test_raytrace_showcase_readme_and_assets() -> None:
         raw = resolved.read_bytes()
         assert raw[:8] == b"\x89PNG\r\n\x1a\n", f"Invalid PNG asset: {target}"
         assert len(raw) < 1_000_000, f"Showcase PNG asset should be compressed (<1 MB): {target} ({len(raw)} bytes)"
+
+
+def test_integrations_layout_spdx_and_links() -> None:
+    """Verify Rust, MATLAB/Octave MEX, Julia, and C# bindings have docs, examples, tests, MIT headers, and valid links."""
+    integ_dir = REPO_ROOT / "integrations"
+    assert (integ_dir / "README.md").is_file()
+
+    expected_langs = {
+        "rust": ("Cargo.toml", "polypp/tests/integration.rs", "polypp/examples"),
+        "matlab": ("src/polypp_mex.c", "tests/run_tests.m", "examples"),
+        "julia": ("Project.toml", "test/runtests.jl", "examples"),
+        "csharp": ("Polypp.sln", "tests/Polypp.Tests/PolyppSolverTests.cs", "examples"),
+    }
+    for lang, (entry_rel, test_rel, ex_rel) in expected_langs.items():
+        lang_dir = integ_dir / lang
+        assert (lang_dir / "README.md").is_file(), f"Missing README for {lang}"
+        assert (lang_dir / entry_rel).is_file(), f"Missing entry file for {lang}: {entry_rel}"
+        assert (lang_dir / test_rel).is_file(), f"Missing test file for {lang}: {test_rel}"
+        ex_dir = lang_dir / ex_rel
+        assert ex_dir.is_dir(), f"Missing examples directory for {lang}: {ex_rel}"
+        ex_entries = [p for p in ex_dir.iterdir() if not p.name.startswith(".")]
+        assert len(ex_entries) >= 4, f"Expected at least 4 examples for {lang}, found {len(ex_entries)}"
+
+    # Verify relative links in all integration READMEs stay inside the repository and resolve.
+    for readme in [integ_dir / "README.md", *(integ_dir / lang / "README.md" for lang in expected_langs)]:
+        text = readme.read_text(encoding="utf-8")
+        for match in re.finditer(r"!?\[[^\]]*\]\(([^)#]+)", text):
+            target = match.group(1).strip()
+            if not target or target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            resolved = (readme.parent / target).resolve()
+            assert resolved.exists(), f"Broken link in {readme}: {target} -> {resolved}"
+            resolved.relative_to(REPO_ROOT.resolve())
+
+    # Verify MIT SPDX headers across all integration source files.
+    source_suffixes = {".rs", ".c", ".m", ".jl", ".cs"}
+    for path in integ_dir.rglob("*"):
+        if not path.is_file() or path.suffix not in source_suffixes:
+            continue
+        if any(part in {"target", "bin", "obj"} for part in path.parts):
+            continue
+        head = path.read_text(encoding="utf-8")[:200]
+        assert "SPDX-License-Identifier: MIT" in head, f"Missing MIT SPDX header in {path}"
 
 
 def test_whitepaper_exists_and_links_resolve() -> None:
