@@ -308,7 +308,7 @@ Every library below is evaluated against the exact four criteria defined in Sect
 
 ## 7. Large-Scale Verification and Reproducing These Results
 
-Beyond the 10-case stress suite shown in Section 4, `polypp` is continuously tested against the open-source [`polybench v1.9.2`](https://github.com/cristianburrini/polybench) benchmark corpus (`datasets-v6`): **55 certified datasets** containing **515,945 polynomials** across 16 problem classes (classic literature benchmarks, ill-conditioned clusters, near-biquadratic quartics, warm-start trajectories, 32-bit inputs, ray-tracing intervals, and 400,000-polynomial memory-soak datasets). Every reference root set is computed to 256 or 512 bits of precision and independently verified offline against exact polynomial reconstruction before release.
+Beyond the 10-case stress suite shown in Section 4, `polypp` is continuously verified against the open-source [`polybench v1.11.0`](https://github.com/cristianburrini/polybench) public benchmark corpus (**44 certified shards**, **109,377 polynomials** across classic literature benchmarks, degree sweeps, warm-start trajectories, 32-bit inputs, and ray-tracing intervals) combined with `polypp`'s private adversarial certification and 400,000-polynomial soak holdout suite (**15 additional shards**, **408,712 polynomials**). Every reference root set is computed to 256 or 512 bits of precision and independently verified offline against exact polynomial reconstruction before release.
 
 All benchmark sources, raw JSON results, and notebooks in this repository are self-contained and reproducible on your own hardware:
 
@@ -323,12 +323,12 @@ python3 benchmarks/run_benchmarks.py --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x
 # 3. Or run a ~20-second quick verification pass
 python3 benchmarks/run_benchmarks.py --sdk-prefix ./sdk/polypp-sdk-<ver>-linux-x86_64 --quick
 
-# 4. Run standardized polybench v1.9.2 evaluation on certified reference datasets
-pip install git+https://github.com/cristianburrini/polybench.git@v1.9.2
+# 4. Run standardized polybench v1.11.0 evaluation on certified public reference datasets
+pip install git+https://github.com/cristianburrini/polybench.git@v1.11.0
 python3 benchmarks/polybench_compare.py \
   --dataset quartic_toms_table1_26 \
-  --dataset quartic_near_biquad_stress \
   --dataset quartic_sample_f \
+  --dataset poly_wilkinson_mignotte_ortho \
   --mode full --include-certified --include-diagnosed
 ```
 

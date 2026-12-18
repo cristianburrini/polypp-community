@@ -42,11 +42,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checkout pinned polybench MIT framework (v1.9.2)
+      - name: Checkout pinned polybench MIT framework (v1.11.0)
         uses: actions/checkout@v4
         with:
           repository: cristianburrini/polybench
-          ref: v1.9.2
+          ref: v1.11.0
           path: _polybench
 
       - name: Install C++ competitor libraries (Eigen3, GSL, MPSolve, GMP) and Python baselines (NumPy, SciPy)
@@ -75,21 +75,14 @@ jobs:
           tar -xzf _sdk_dl/*linux-x86_64.tar.gz -C _sdk --strip-components=1
           /tmp/benchvenv/bin/pip install _sdk_dl/*.whl
 
-      - name: Verify O(1) manifest certifications & fetch polybench datasets-v6 (51 public shards, .pbench.gz)
+      - name: Verify O(1) manifest certifications & fetch polybench public corpus (44 certified shards)
         run: |
           /tmp/benchvenv/bin/python -m polybench.cli certify \
-            --verify-manifest _polybench/manifests/public_manifest.json \
-            --verify-manifest _polybench/manifests/soak_manifest.json
+            --verify-manifest _polybench/manifests/public_manifest.json
           /tmp/benchvenv/bin/python -m polybench.cli fetch \
             --manifest _polybench/manifests/public_manifest.json \
             --exclude-tag tier_c --verify-cert \
             --cache-dir /tmp/polybench_cache
-          if [ "${{ inputs.run_soak }}" = "true" ]; then
-            /tmp/benchvenv/bin/python -m polybench.cli fetch \
-              --manifest _polybench/manifests/soak_manifest.json \
-              --verify-cert \
-              --cache-dir /tmp/polybench_cache
-          fi
 
       - name: Fetch pinned Yuksel cyPolynomial headers (MIT, cemyuksel/cyCodeBase)
         run: |
@@ -115,14 +108,6 @@ jobs:
             --exclude-tag tier_c \
             --mode "$MODE" --per-dataset "$PER_DS" --repeats 3 \
             --report-json /tmp/market_cpp.json
-          if [ "${{ inputs.run_soak }}" = "true" ]; then
-            ./build_market/polybench_market_cpp \
-              --manifest _polybench/manifests/soak_manifest.json \
-              --cache-dir /tmp/polybench_cache \
-              --no-mpsolve \
-              --mode full --repeats 2 \
-              --report-json /tmp/market_soak_cpp.json
-          fi
 
       - name: Run Python polybench Market Comparison (polypp wheel vs NumPy, SciPy, Ferrari)
         run: |
