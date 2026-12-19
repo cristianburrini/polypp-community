@@ -42,11 +42,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checkout pinned polybench MIT framework (v1.11.0)
+      - name: Checkout pinned polybench MIT framework (v1.12.0)
         uses: actions/checkout@v4
         with:
           repository: cristianburrini/polybench
-          ref: v1.11.0
+          ref: v1.12.0
           path: _polybench
 
       - name: Install C++ competitor libraries (Eigen3, GSL, MPSolve, GMP) and Python baselines (NumPy, SciPy)
@@ -75,7 +75,7 @@ jobs:
           tar -xzf _sdk_dl/*linux-x86_64.tar.gz -C _sdk --strip-components=1
           /tmp/benchvenv/bin/pip install _sdk_dl/*.whl
 
-      - name: Verify O(1) manifest certifications & fetch polybench public corpus (44 certified shards)
+      - name: Verify O(1) manifest certifications & fetch polybench public corpus (47 certified shards)
         run: |
           /tmp/benchvenv/bin/python -m polybench.cli certify \
             --verify-manifest _polybench/manifests/public_manifest.json

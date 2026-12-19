@@ -93,10 +93,10 @@ Because the NAG Library is proprietary commercial software, live NAG timings are
 
 ## Standardized Evaluation with `polybench` (MIT)
 
-You can also evaluate released `polypp` wheels against vectorized `np.linalg.eigvals` (and your own custom solver adapters) on the federated, mathematically certified 256-bit MPSolve public benchmark corpus (`44 shards`, `109,377 polynomials`) published in [`cristianburrini/polybench`](https://github.com/cristianburrini/polybench):
+You can also evaluate released `polypp` wheels against vectorized `np.linalg.eigvals` (and your own custom solver adapters) on the federated, mathematically certified 256-bit MPSolve public benchmark corpus (`47 shards`, `110,657 polynomials`) published in [`cristianburrini/polybench`](https://github.com/cristianburrini/polybench):
 
 ```bash
-pip install polypp git+https://github.com/cristianburrini/polybench.git@v1.11.0
+pip install polypp git+https://github.com/cristianburrini/polybench.git@v1.12.0
 
 # Run targeted streaming Pareto evaluation across TOMS Table 1-26, Sample F, and Wilkinson/Mignotte
 python3 benchmarks/polybench_compare.py \
