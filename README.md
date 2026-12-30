@@ -64,6 +64,7 @@ Welcome to **`polypp-community`**, the open-source (MIT-licensed) hub for reprod
 | [`integrations/`](integrations/README.md) | Community language bindings, test suites, and runnable examples for Rust, MATLAB and GNU Octave MEX, Julia (`Polypp.jl`), and C#/.NET |
 | [`benchmarks/`](benchmarks/) | Head-to-head C++ & Python harnesses, whitepaper, raw JSON data, high-DPI figures, and executed Jupyter notebooks |
 | [`demos/raytrace_showcase/`](demos/raytrace_showcase/) | Native Win32 / X11 / CUDA analytical ray-tracing (`D=4`, `D=6`) & FP64 Precision Diff Microscope visual showcase |
+| [`demos/window3d/`](demos/window3d/) | macOS demo: the webcam finds the eyes of the viewer, and the screen shows a ray-traced 3D room as if it were a window |
 | [`tests/`](tests/) | Automated `pytest` verification suite auditing schemas, 80-digit oracle soundness, notebook execution, and public-SDK-only hygiene |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Guidelines for contributing new benchmarks, domain demos (SLAM, IK, CAD, DSP), or language integrations (Rust, Julia, MATLAB, PyTorch) |
 
