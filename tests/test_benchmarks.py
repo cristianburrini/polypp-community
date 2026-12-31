@@ -187,6 +187,7 @@ def test_benchmarks_use_public_sdk_only() -> None:
         + list((REPO_ROOT / "demos").rglob("*.hpp"))
         + list((REPO_ROOT / "demos").rglob("*.cpp"))
         + list((REPO_ROOT / "demos").rglob("CMakeLists.txt"))
+        + [p for p in (REPO_ROOT / "utilities").rglob("*") if p.suffix in {".hpp", ".cpp", ".py", ".txt"}]
         + [
             p
             for p in (REPO_ROOT / "integrations").rglob("*")
