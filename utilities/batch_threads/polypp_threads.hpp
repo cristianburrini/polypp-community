@@ -163,13 +163,15 @@ inline void solve_batch_real(int degree, std::size_t n, const float* coeffs_soa,
 inline std::size_t solve_batch_with_error(int degree, std::size_t n, const double* coeffs_soa,
                                           double* re_soa, double* im_soa, double* out_error_soa,
                                           std::uint8_t* out_complete, double rel_tol, double abs_tol,
-                                          int allow_dd106, unsigned num_threads)
+                                          int allow_dd106, int allow_qd212, int allow_clusters,
+                                          unsigned num_threads)
 {
     std::atomic<std::size_t> open(0);
     using detail::at;
     for_each_slice(n, default_min_slice(degree), num_threads, [=, &open](std::size_t s, std::size_t count) {
         open += polypp_solve_batch_with_error_double_strided(degree, count, at(coeffs_soa, s), at(re_soa, s),
-            at(im_soa, s), at(out_error_soa, s), at(out_complete, s), rel_tol, abs_tol, allow_dd106, n);
+            at(im_soa, s), at(out_error_soa, s), at(out_complete, s), rel_tol, abs_tol,
+            allow_dd106, allow_qd212, allow_clusters, n);
     });
     return open;
 }
@@ -177,13 +179,15 @@ inline std::size_t solve_batch_with_error(int degree, std::size_t n, const doubl
 inline std::size_t solve_batch_with_error(int degree, std::size_t n, const float* coeffs_soa,
                                           float* re_soa, float* im_soa, float* out_error_soa,
                                           std::uint8_t* out_complete, double rel_tol, double abs_tol,
-                                          int allow_dd106, unsigned num_threads)
+                                          int allow_dd106, int allow_qd212, int allow_clusters,
+                                          unsigned num_threads)
 {
     std::atomic<std::size_t> open(0);
     using detail::at;
     for_each_slice(n, default_min_slice(degree), num_threads, [=, &open](std::size_t s, std::size_t count) {
         open += polypp_solve_batch_with_error_float_strided(degree, count, at(coeffs_soa, s), at(re_soa, s),
-            at(im_soa, s), at(out_error_soa, s), at(out_complete, s), rel_tol, abs_tol, allow_dd106, n);
+            at(im_soa, s), at(out_error_soa, s), at(out_complete, s), rel_tol, abs_tol,
+            allow_dd106, allow_qd212, allow_clusters, n);
     });
     return open;
 }
@@ -191,14 +195,16 @@ inline std::size_t solve_batch_with_error(int degree, std::size_t n, const float
 inline std::size_t solve_batch_cmplx_with_error(int degree, std::size_t n, const double* cr_soa,
                                                 const double* ci_soa, double* re_soa, double* im_soa,
                                                 double* out_error_soa, std::uint8_t* out_complete, double rel_tol,
-                                                double abs_tol, int allow_dd106, unsigned num_threads)
+                                                double abs_tol, int allow_dd106, int allow_qd212, int allow_clusters,
+                                                unsigned num_threads)
 {
     std::atomic<std::size_t> open(0);
     using detail::at;
     for_each_slice(n, default_min_slice(degree), num_threads, [=, &open](std::size_t s, std::size_t count) {
         open += polypp_solve_batch_with_error_cmplx_double_strided(degree, count, at(cr_soa, s),
             at(ci_soa, s), at(re_soa, s),
-            at(im_soa, s), at(out_error_soa, s), at(out_complete, s), rel_tol, abs_tol, allow_dd106, n);
+            at(im_soa, s), at(out_error_soa, s), at(out_complete, s), rel_tol, abs_tol,
+            allow_dd106, allow_qd212, allow_clusters, n);
     });
     return open;
 }
@@ -206,14 +212,16 @@ inline std::size_t solve_batch_cmplx_with_error(int degree, std::size_t n, const
 inline std::size_t solve_batch_cmplx_with_error(int degree, std::size_t n, const float* cr_soa,
                                                 const float* ci_soa, float* re_soa, float* im_soa,
                                                 float* out_error_soa, std::uint8_t* out_complete, double rel_tol,
-                                                double abs_tol, int allow_dd106, unsigned num_threads)
+                                                double abs_tol, int allow_dd106, int allow_qd212, int allow_clusters,
+                                                unsigned num_threads)
 {
     std::atomic<std::size_t> open(0);
     using detail::at;
     for_each_slice(n, default_min_slice(degree), num_threads, [=, &open](std::size_t s, std::size_t count) {
         open += polypp_solve_batch_with_error_cmplx_float_strided(degree, count, at(cr_soa, s),
             at(ci_soa, s), at(re_soa, s),
-            at(im_soa, s), at(out_error_soa, s), at(out_complete, s), rel_tol, abs_tol, allow_dd106, n);
+            at(im_soa, s), at(out_error_soa, s), at(out_complete, s), rel_tol, abs_tol,
+            allow_dd106, allow_qd212, allow_clusters, n);
     });
     return open;
 }

@@ -88,11 +88,17 @@ void test_solvers(int degree, std::size_t n)
         x = static_cast<T>(normal(gen));
     // One polynomial without a valid bound, in the last slice: the open counts must add up.
     cr[n - 1] = std::numeric_limits<T>::quiet_NaN();
+    // (x - 1)^2 x^(degree - 2) next to it: open only without the analysis of close roots.
+    for (int k = 0; k <= degree; ++k) {
+        cr[k * n + n - 2] = static_cast<T>(k == degree - 1 ? -2 : k >= degree - 2 ? 1 : 0);
+        ci[k * n + n - 2] = T(0);
+    }
     const T *r = cr.data(), *i = ci.data();
 
-    for (int solver = 0; solver < 5; ++solver) {
+    std::size_t open_with_clusters = 0;
+    for (int solver = 0; solver < 6; ++solver) {
         const char* names[] = {"solve_batch", "solve_batch_cmplx", "solve_batch_real", "solve_batch_with_error",
-                               "solve_batch_cmplx_with_error"};
+                               "solve_batch_cmplx_with_error", "solve_batch_with_error without clusters"};
         const auto run = [&](unsigned threads) {
             Out<T> o(degree, n);
             T *re = o.re.data(), *im = o.im.data(), *err = o.err.data();
@@ -100,18 +106,22 @@ void test_solvers(int degree, std::size_t n)
             case 0: polypp_threads::solve_batch(degree, n, r, re, im, threads); break;
             case 1: polypp_threads::solve_batch_cmplx(degree, n, r, i, re, im, threads); break;
             case 2: polypp_threads::solve_batch_real(degree, n, r, re, o.nreal.data(), threads); break;
-            case 3:
-                o.open = polypp_threads::solve_batch_with_error(degree, n, r, re, im, err, o.complete.data(), 1e-3, 0.0, 1,
-                                                        threads);
+            case 4:
+                o.open = polypp_threads::solve_batch_cmplx_with_error(degree, n, r, i, re, im, err, o.complete.data(), 1e-3,
+                                                              0.0, 1, 0, 1, threads);
                 break;
             default:
-                o.open = polypp_threads::solve_batch_cmplx_with_error(degree, n, r, i, re, im, err, o.complete.data(), 1e-3,
-                                                              0.0, 1, threads);
+                o.open = polypp_threads::solve_batch_with_error(degree, n, r, re, im, err, o.complete.data(), 1e-3, 0.0, 1,
+                                                        0, solver == 3 ? 1 : 0, threads);
             }
             return o;
         };
         const Out<T> one = run(1);
         check(solver < 3 || (one.open >= 1 && one.open < n), "open count", degree, n, 1);
+        if (solver == 3)
+            open_with_clusters = one.open;
+        if (solver == 5)
+            check(one.open > open_with_clusters && one.complete[n - 2] == 0, "double root", degree, n, 1);
         for (unsigned threads : {0u, 2u, 3u, 8u})
             check(run(threads) == one, names[solver], degree, n, threads);
     }
@@ -120,10 +130,10 @@ void test_solvers(int degree, std::size_t n)
     std::vector<T> re(degree * n, T(7)), im(re), err(re);
     const std::vector<T> untouched(re);
     const T* none = nullptr;
-    check(polypp_threads::solve_batch_with_error(degree, n, none, re.data(), im.data(), err.data(), nullptr, 0.0, 0.0, 0, 4) ==
+    check(polypp_threads::solve_batch_with_error(degree, n, none, re.data(), im.data(), err.data(), nullptr, 0.0, 0.0, 0, 0, 1, 4) ==
               n,
           "null coefficients", degree, n, 4);
-    check(polypp_threads::solve_batch_with_error(0, n, r, re.data(), im.data(), err.data(), nullptr, 0.0, 0.0, 0, 4) == n,
+    check(polypp_threads::solve_batch_with_error(0, n, r, re.data(), im.data(), err.data(), nullptr, 0.0, 0.0, 0, 0, 1, 4) == n,
           "degree 0", degree, n, 4);
     check(same(re, untouched) && same(im, untouched) && same(err, untouched), "untouched", degree, n, 4);
 }

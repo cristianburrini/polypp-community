@@ -11,10 +11,14 @@
 
 // n polynomials of degree 4, relative error target 1e-6, on up to 4 threads.
 const std::size_t open = polypp_threads::solve_batch_with_error(
-    4, n, coeffs, re, im, err, complete, 1e-6, 0.0, 1, 4);
+    4, n, coeffs, re, im, err, complete, 1e-6, 0.0, 1, 0, 1, 4);
 ```
 
-The arguments are those of the C function, followed by the number of threads.
+The arguments are those of the C function, followed by the number of threads. After the two error targets come three flags:
+
+- `allow_dd106 = 1` lets the library solve a polynomial again in extended precision.
+- `allow_qd212 = 1` also allows deep extended precision, which takes much longer.
+- `allow_clusters = 1` also analyzes groups of close roots. With 0 the run time varies less, but polynomials with multiple roots other than 0 stay open.
 
 | Function | C function |
 | :--- | :--- |
@@ -53,7 +57,7 @@ Speedup over 1 thread for `solve_batch_with_error`, with a relative error target
 
 ## Build and Test
 
-The SDK must include the `polypp_solve_batch_with_error_*` functions.
+The SDK must include the `polypp_solve_batch_with_error_*` functions with the `allow_clusters` argument.
 
 ```bash
 cmake -S utilities/batch_threads -B build_threads -DCMAKE_PREFIX_PATH=/path/to/polypp-sdk-<ver>-<platform>
