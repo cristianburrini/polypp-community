@@ -21,15 +21,16 @@ int main()
     std::vector<double> re(D * n), im(D * n), err(D * n);
     std::vector<std::uint8_t> complete(n);
 
-    /* Relative error target 1e-6. The three flags allow extended precision (1), not deep extended precision (0),
-     * and the analysis of close roots (1). Up to 4 threads: the last argument is the choice of the application. */
+    /* Relative error target 1e-6. The four flags allow extended precision (1), not deep extended precision (0),
+     * the analysis of close roots (1), and vector instructions in extended precision (1). Up to 4 threads: the
+     * last argument is the choice of the application. */
     const std::size_t open = polypp_threads::solve_batch_with_error(
-        D, n, coeffs.data(), re.data(), im.data(), err.data(), complete.data(), 1e-6, 0.0, 1, 0, 1, 4);
+        D, n, coeffs.data(), re.data(), im.data(), err.data(), complete.data(), 1e-6, 0.0, 1, 0, 1, 1, 4);
 
     /* One thread gives the same bits. */
     std::vector<double> re1(D * n), im1(D * n), err1(D * n);
     polypp_threads::solve_batch_with_error(
-        D, n, coeffs.data(), re1.data(), im1.data(), err1.data(), nullptr, 1e-6, 0.0, 1, 0, 1, 1);
+        D, n, coeffs.data(), re1.data(), im1.data(), err1.data(), nullptr, 1e-6, 0.0, 1, 0, 1, 1, 1);
     const bool same = re == re1 && im == im1 && err == err1;
 
     std::printf("Within the error target: %d of %d, same results as 1 thread: %s\n", static_cast<int>(n - open),

@@ -108,11 +108,11 @@ void test_solvers(int degree, std::size_t n)
             case 2: polypp_threads::solve_batch_real(degree, n, r, re, o.nreal.data(), threads); break;
             case 4:
                 o.open = polypp_threads::solve_batch_cmplx_with_error(degree, n, r, i, re, im, err, o.complete.data(), 1e-3,
-                                                              0.0, 1, 0, 1, threads);
+                                                              0.0, 1, 0, 1, 1, threads);
                 break;
             default:
                 o.open = polypp_threads::solve_batch_with_error(degree, n, r, re, im, err, o.complete.data(), 1e-3, 0.0, 1,
-                                                        0, solver == 3 ? 1 : 0, threads);
+                                                        0, solver == 3 ? 1 : 0, 1, threads);
             }
             return o;
         };
@@ -130,10 +130,10 @@ void test_solvers(int degree, std::size_t n)
     std::vector<T> re(degree * n, T(7)), im(re), err(re);
     const std::vector<T> untouched(re);
     const T* none = nullptr;
-    check(polypp_threads::solve_batch_with_error(degree, n, none, re.data(), im.data(), err.data(), nullptr, 0.0, 0.0, 0, 0, 1, 4) ==
+    check(polypp_threads::solve_batch_with_error(degree, n, none, re.data(), im.data(), err.data(), nullptr, 0.0, 0.0, 0, 0, 1, 1, 4) ==
               n,
           "null coefficients", degree, n, 4);
-    check(polypp_threads::solve_batch_with_error(0, n, r, re.data(), im.data(), err.data(), nullptr, 0.0, 0.0, 0, 0, 1, 4) == n,
+    check(polypp_threads::solve_batch_with_error(0, n, r, re.data(), im.data(), err.data(), nullptr, 0.0, 0.0, 0, 0, 1, 1, 4) == n,
           "degree 0", degree, n, 4);
     check(same(re, untouched) && same(im, untouched) && same(err, untouched), "untouched", degree, n, 4);
 }
