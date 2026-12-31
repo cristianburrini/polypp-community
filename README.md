@@ -61,6 +61,7 @@ Welcome to **`polypp-community`**, the open-source (MIT-licensed) hub for reprod
 | Path | Purpose |
 | :--- | :--- |
 | [`examples/multithreading/`](examples/multithreading/) | Copy-paste multi-core examples over the zero-OpenMP strided C11 SDK (`std::thread`, application-side OpenMP) and Python `num_threads` |
+| [`utilities/batch_threads/`](utilities/batch_threads/) | C++11 header that splits one batch over several threads; the caller chooses how many |
 | [`integrations/`](integrations/README.md) | Community language bindings, test suites, and runnable examples for Rust, MATLAB and GNU Octave MEX, Julia (`Polypp.jl`), and C#/.NET |
 | [`benchmarks/`](benchmarks/) | Head-to-head C++ & Python harnesses, whitepaper, raw JSON data, high-DPI figures, and executed Jupyter notebooks |
 | [`demos/raytrace_showcase/`](demos/raytrace_showcase/) | Native Win32 / X11 / CUDA analytical ray-tracing (`D=4`, `D=6`) & FP64 Precision Diff Microscope visual showcase |
